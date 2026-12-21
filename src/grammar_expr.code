@@ -1,7 +1,7 @@
 import root.parser.{
     Parser, p_current, p_nth, p_at, p_at_eof, p_start, p_complete, p_precede,
-    p_bump, p_bump_n, p_eat, p_expect, p_error, p_has_newline_before,
-    p_adj2, p_adj3, p_expect_thin_arrow
+    p_bump, p_bump_remap, p_bump_n, p_eat, p_expect, p_error, p_has_newline_before,
+    p_adj2, p_adj3, p_expect_thin_arrow, p_at_contextual_kw
 }
 import root.grammar_paths.{is_path_start, parse_expr_path, parse_type_path, parse_name_ref}
 import root.grammar_patterns.{is_literal_first, parse_literal_node, parse_pattern}
@@ -40,8 +40,8 @@ func current_bin_op(p: Parser) -> OpInfo {
         if k0 == "DOT" && k1 == "DOT" { return OpInfo { bp: 2u8, len: 2, kind: "DOTDOT" } }
         if k0 == "PIPE" && k1 == "PIPE" { return OpInfo { bp: 3u8, len: 2, kind: "PIPEPIPE" } }
         if k0 == "AMP" && k1 == "AMP" { return OpInfo { bp: 4u8, len: 2, kind: "AMPAMP" } }
-        if k0 == "EQ" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "EQ2" } }
-        if k0 == "BANG" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "NEQ" } }
+        if k0 == "EQ" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "EQEQ" } }
+        if k0 == "EXCLAMATION" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "NEQ" } }
         if k0 == "LT" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "LTEQ" } }
         if k0 == "GT" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "GTEQ" } }
         if k0 == "LT" && k1 == "LT" { return OpInfo { bp: 9u8, len: 2, kind: "SHL" } }
@@ -280,8 +280,10 @@ func parse_atom_expr(p: Parser, allow_struct: bool) -> usize {
     if k == "BREAK_KW" {
         return parse_break_expr(p)
     }
-    if k == "CONTINUE_KW" {
-        return parse_continue_expr(p)
+    if k == "CONTINUE_KW" || p_at_contextual_kw(p, "continue") {
+        let m = p_start(p)
+        p_bump_remap(p, "CONTINUE_KW")
+        return p_complete(p, m, "CONTINUE_EXPR")
     }
     if k == "L_BRACKET" {
         return parse_array_expr(p)
@@ -382,22 +384,28 @@ func parse_postfix_expr(p: Parser, lhs_in: usize) -> usize {
             parse_expr(p)
             let _ = p_expect(p, "R_BRACKET")
             lhs = p_complete(p, m, "INDEX_EXPR")
-        } else if k == "DOT" {
+        } else if k == "DOT" && !(p_nth(p, 1) == "DOT" && p_adj2(p)) {
             let m = p_precede(p, lhs)
             p_bump(p)
             if p_at(p, "INT_NUMBER") {
                 let im = p_start(p)
                 p_bump(p)
                 let _ = p_complete(p, im, "INDEX")
+                lhs = p_complete(p, m, "FIELD_EXPR")
             } else {
                 parse_name_ref(p)
+                if p_at(p, "L_PAREN") && !p_has_newline_before(p) {
+                    parse_arg_list(p)
+                    lhs = p_complete(p, m, "METHOD_CALL_EXPR")
+                } else {
+                    lhs = p_complete(p, m, "FIELD_EXPR")
+                }
             }
-            lhs = p_complete(p, m, "FIELD_EXPR")
         } else if k == "QUESTION" {
             let m = p_precede(p, lhs)
             p_bump(p)
             lhs = p_complete(p, m, "PROPAGATE_EXPR")
-        } else if k == "BANG" && !p_has_newline_before(p) {
+        } else if k == "EXCLAMATION" && !p_has_newline_before(p) && !(p_nth(p, 1) == "EQ" && p_adj2(p)) {
             let m = p_precede(p, lhs)
             p_bump(p)
             lhs = p_complete(p, m, "TRY_EXPR")
@@ -410,7 +418,7 @@ func parse_postfix_expr(p: Parser, lhs_in: usize) -> usize {
 
 func parse_lhs(p: Parser, allow_struct: bool) -> usize {
     let k = p_current(p)
-    if k == "MINUS" || k == "BANG" || k == "TILDE" || k == "AMP" {
+    if k == "MINUS" || k == "EXCLAMATION" || k == "TILDE" || k == "AMP" {
         let m = p_start(p)
         p_bump(p)
         let _ = parse_lhs(p, allow_struct)
