@@ -1,0 +1,98 @@
+// codira-diag: Source spans, LineIndex (byte offset -> line:col),
+// and human-readable compiler diagnostic formatting.
+
+public struct Span {
+    public start: usize,
+    public end: usize,
+}
+
+public struct LineCol {
+    public line: usize,
+    public col: usize,
+}
+
+public class LineIndex {
+    public line_starts: [usize],
+}
+
+public func new_line_index(text: String) -> LineIndex {
+    let starts: [usize] = [0]
+    var i: usize = 0
+    let n = text.len()
+    while i < n {
+        if text.byte_at(i) == 10u8 {
+            starts.push(i + 1)
+        }
+        i += 1
+    }
+    LineIndex { line_starts: starts }
+}
+
+public func offset_to_line_col(idx: LineIndex, offset: usize) -> LineCol {
+    var lo: usize = 0
+    var hi = idx.line_starts.len()
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2
+        if idx.line_starts[mid] <= offset {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    let line_start = idx.line_starts[lo]
+    let col = if offset >= line_start { offset - line_start } else { 0 }
+    LineCol { line: lo + 1, col: col + 1 }
+}
+
+public func format_diagnostic(
+    path: String,
+    text: String,
+    idx: LineIndex,
+    severity: str,
+    offset: usize,
+    msg: str
+) -> String {
+    let lc = offset_to_line_col(idx, offset)
+    let line_idx = lc.line - 1
+    let line_start = idx.line_starts[line_idx]
+    var line_end = text.len()
+    if line_idx + 1 < idx.line_starts.len() {
+        line_end = idx.line_starts[line_idx + 1]
+    }
+    if line_end > line_start && text.byte_at(line_end - 1) == 10u8 {
+        line_end -= 1
+    }
+    if line_end > line_start && text.byte_at(line_end - 1) == 13u8 {
+        line_end -= 1
+    }
+
+    let out: [u8] = []
+    out.push_str(severity)
+    out.push_str(": ")
+    out.push_str(msg)
+    out.push_str("\n  --> ")
+    out.push_str(path)
+    out.push(58u8)
+    out.push_int(lc.line as u64)
+    out.push(58u8)
+    out.push_int(lc.col as u64)
+    out.push_str("\n   |\n ")
+    out.push_int(lc.line as u64)
+    out.push_str(" | ")
+    var i = line_start
+    while i < line_end {
+        out.push(text.byte_at(i))
+        i += 1
+    }
+    out.push_str("\n   | ")
+    var c: usize = 1
+    while c < lc.col {
+        out.push(32u8)
+        c += 1
+    }
+    out.push_str("^\n")
+    if let s = string_take_utf8(out) {
+        return s
+    }
+    ""
+}

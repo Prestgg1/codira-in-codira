@@ -1,0 +1,71 @@
+// codira-intern: Lightweight string interner (Symbol = u32).
+// Maps strings and source slices to dense u32 IDs for O(1) equality checks.
+
+public class Interner {
+    public strings: [String],
+}
+
+public func new_interner() -> Interner {
+    Interner { strings: [] }
+}
+
+func str_eq_slice(a: String, text: String, start: usize, end: usize) -> bool {
+    let n = end - start
+    if a.len() != n {
+        return false
+    }
+    var i: usize = 0
+    while i < n {
+        if a.byte_at(i) != text.byte_at(start + i) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+public func intern_str(it: Interner, s: String) -> u32 {
+    var i: usize = 0
+    let n = it.strings.len()
+    while i < n {
+        if it.strings[i] == s {
+            return i as u32
+        }
+        i += 1
+    }
+    let id = n as u32
+    it.strings.push(s)
+    id
+}
+
+public func intern_slice(it: Interner, text: String, start: usize, end: usize) -> u32 {
+    var i: usize = 0
+    let n = it.strings.len()
+    while i < n {
+        if str_eq_slice(it.strings[i], text, start, end) {
+            return i as u32
+        }
+        i += 1
+    }
+    let buf: [u8] = []
+    var j = start
+    while j < end {
+        buf.push(text.byte_at(j))
+        j += 1
+    }
+    let id = n as u32
+    if let s = string_take_utf8(buf) {
+        it.strings.push(s)
+    } else {
+        it.strings.push("")
+    }
+    id
+}
+
+public func resolve_sym(it: Interner, sym: u32) -> String {
+    let idx = sym as usize
+    if idx < it.strings.len() {
+        return it.strings[idx]
+    }
+    ""
+}

@@ -1,0 +1,87 @@
+// codira-cli: Reusable CLI argument parser (subcommands, flags, options, positionals).
+
+import std.sys.arg.{argc, argv}
+
+public class CliArgs {
+    public command: String,
+    public flags: [String],
+    public opt_keys: [String],
+    public opt_vals: [String],
+    public positionals: [String],
+}
+
+func starts_with_byte(s: String, b: u8) -> bool {
+    s.len() > 0 && s.byte_at(0) == b
+}
+
+func is_long_flag(s: String) -> bool {
+    s.len() >= 2 && s.byte_at(0) == 45u8 && s.byte_at(1) == 45u8
+}
+
+func is_short_flag(s: String) -> bool {
+    s.len() >= 2 && s.byte_at(0) == 45u8 && s.byte_at(1) != 45u8
+}
+
+func is_known_value_opt(s: String) -> bool {
+    s == "-o" || s == "--out" || s == "--output"
+}
+
+public func parse_cli() -> CliArgs {
+    let cli = CliArgs {
+        command: "",
+        flags: [],
+        opt_keys: [],
+        opt_vals: [],
+        positionals: [],
+    }
+    let n = argc()
+    var i: i64 = 1
+    while i < n {
+        let arg = argv(i)!
+        if is_known_value_opt(arg) && i + 1 < n {
+            cli.opt_keys.push(arg)
+            cli.opt_vals.push(argv(i + 1)!)
+            i += 2
+            continue
+        }
+        if is_long_flag(arg) || is_short_flag(arg) {
+            cli.flags.push(arg)
+            i += 1
+            continue
+        }
+        if cli.command.len() == 0 && (arg == "lex" || arg == "parse" || arg == "check" || arg == "help") {
+            cli.command = arg
+            i += 1
+            continue
+        }
+        cli.positionals.push(arg)
+        i += 1
+    }
+    cli
+}
+
+public func cli_has_flag(cli: CliArgs, name: str) -> bool {
+    var i: usize = 0
+    while i < cli.flags.len() {
+        if cli.flags[i] == name {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+public func cli_get_opt(cli: CliArgs, name: str) -> String? {
+    var i: usize = 0
+    while i < cli.opt_keys.len() {
+        if cli.opt_keys[i] == name {
+            return cli.opt_vals[i]
+        }
+        i += 1
+    }
+    nil
+}
+
+public func cli_wants_help(cli: CliArgs) -> bool {
+    cli.command == "help" || cli_has_flag(cli, "--help") || cli_has_flag(cli, "-h")
+}

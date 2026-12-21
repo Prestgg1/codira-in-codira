@@ -4,6 +4,9 @@ import std.fs.fs.{fs_read, fs_size, fs_close, FS_READ}
 import root.lexer.{tokenize}
 import root.token.{Token}
 import root.parser.{parse_source_file, dump_parse_tree}
+import root.cli.{parse_cli, cli_has_flag, cli_wants_help}
+import root.diag.{new_line_index, format_diagnostic}
+import root.intern.{new_interner}
 
 extern "C" {
     func codira_fs_open(path_addr: usize, path_len: usize, flags: u32) -> i64;
@@ -106,18 +109,24 @@ func flush_buf(out: [u8]) {
     }
 }
 
+func print_usage() {
+    print("codira-lex (codira-in-codira)\n\nUsage:\n  codira-lex [lex] <file.code>       Tokenize file\n  codira-lex parse <file.code>       Dump CST parse tree\n  codira-lex --parse <file.code>     Dump CST parse tree (compat)\n  codira-lex check <file.code>       Parse and print diagnostics\n  codira-lex --help | -h | help      Show this help\n")
+}
+
 public func main() {
-    var parse_mode = false
-    var path: String = ""
-    if argc() == 2 {
-        path = argv(1)!
-    } else if argc() == 3 && argv(1)! == "--parse" {
-        parse_mode = true
-        path = argv(2)!
-    } else {
-        write_stderr("usage: codira-lex [--parse] <file.code>\n")
+    let cli = parse_cli()
+    if cli_wants_help(cli) {
+        print_usage()
+        return
+    }
+    if cli.positionals.len() != 1 {
+        write_stderr("usage: codira-lex [lex|parse|check|--parse] <file.code>\n")
         exit(2)
     }
+    let path = cli.positionals[0]
+    let parse_mode = cli.command == "parse" || cli_has_flag(cli, "--parse")
+    let check_mode = cli.command == "check"
+    let _ = new_interner()
     let bytes = read_file_bytes(path)
     if bytes == nil {
         stderr_string(f"error reading {path}\n")
@@ -130,6 +139,21 @@ public func main() {
     }
     let text = text_opt!
     let tokens = tokenize(text)
+    if check_mode {
+        let p = parse_source_file(text, tokens)
+        if p.errors.len() == 0 {
+            println(f"ok: {path}")
+            return
+        }
+        let idx = new_line_index(text)
+        var ei: usize = 0
+        while ei < p.errors.len() {
+            let e = p.errors[ei]
+            stderr_string(format_diagnostic(path, text, idx, "error", e.offset, e.msg))
+            ei += 1
+        }
+        exit(1)
+    }
     if parse_mode {
         let p = parse_source_file(text, tokens)
         print(dump_parse_tree(text, p))
