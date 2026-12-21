@@ -1,7 +1,0 @@
-[package]
-name = "ref-lex"
-version = "0.1.0"
-edition = "2021"
-
-[dependencies]
-codira_syntax = { path = "/root/projects/FOSS/Codira/crates/codira_syntax" }
