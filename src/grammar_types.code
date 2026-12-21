@@ -1,8 +1,10 @@
 import root.parser.{
     Parser, p_current, p_nth, p_at, p_at_eof, p_start, p_complete, p_precede,
-    p_bump, p_eat, p_expect, p_error, p_at_thin_arrow, p_eat_thin_arrow
+    p_bump, p_bump_remap, p_bump_n, p_eat, p_expect, p_error,
+    p_at_thin_arrow, p_eat_thin_arrow, p_at_contextual_kw, p_adj3
 }
-import root.grammar_paths.{is_path_start, parse_type_path}
+import root.grammar_paths.{is_path_start, parse_type_path, parse_name_ref}
+import root.grammar_expr.{parse_expr}
 
 public func is_type_first(p: Parser) -> bool {
     let k = p_current(p)
@@ -19,7 +21,7 @@ public func parse_ret_type(p: Parser) {
     if p_at_thin_arrow(p) {
         let m = p_start(p)
         let _ = p_eat_thin_arrow(p)
-        parse_type(p)
+        parse_type_inner(p, false)
         let _ = p_complete(p, m, "RET_TYPE")
     }
 }
@@ -104,7 +106,21 @@ func parse_function_type(p: Parser) -> usize {
     p_complete(p, m, "FUNCTION_TYPE")
 }
 
+public func parse_type_no_refinement(p: Parser) {
+    parse_type_inner(p, false)
+}
+
 public func parse_type(p: Parser) {
+    parse_type_inner(p, true)
+}
+
+func parse_type_inner(p: Parser, allow_refinement: bool) {
+    if p_at(p, "DOT") && p_nth(p, 1) == "DOT" && p_nth(p, 2) == "DOT" && p_adj3(p) {
+        let m = p_start(p)
+        p_bump_n(p, 3, "DOTDOTDOT")
+        let _ = p_complete(p, m, "VARIADIC_TYPE")
+        return
+    }
     let k = p_current(p)
     var inner: usize = 0
     if k == "L_BRACKET" {
@@ -117,6 +133,26 @@ public func parse_type(p: Parser) {
         inner = parse_function_type(p)
     } else if k == "NEVER_KW" {
         inner = parse_never_type(p)
+    } else if p_at_contextual_kw(p, "mut") && p_nth(p, 1) != "COLON" && p_nth(p, 1) != "COMMA" && p_nth(p, 1) != "R_PAREN" {
+        let m = p_start(p)
+        p_bump_remap(p, "MUT_KW")
+        parse_type_inner(p, allow_refinement)
+        inner = p_complete(p, m, "REFERENCE_TYPE")
+    } else if p_at_contextual_kw(p, "secret") && p_nth(p, 1) != "COLON" && p_nth(p, 1) != "COMMA" && p_nth(p, 1) != "R_PAREN" {
+        let m = p_start(p)
+        p_bump_remap(p, "SECRET_KW")
+        parse_type_inner(p, allow_refinement)
+        inner = p_complete(p, m, "SECRET_TYPE")
+    } else if p_at_contextual_kw(p, "dual") && p_nth(p, 1) != "COLON" && p_nth(p, 1) != "COMMA" && p_nth(p, 1) != "R_PAREN" {
+        let m = p_start(p)
+        p_bump_remap(p, "DUAL_KW")
+        parse_type_inner(p, allow_refinement)
+        inner = p_complete(p, m, "DUAL_TYPE")
+    } else if p_at_contextual_kw(p, "dyn") && p_nth(p, 1) != "COLON" && p_nth(p, 1) != "COMMA" && p_nth(p, 1) != "R_PAREN" {
+        let m = p_start(p)
+        p_bump_remap(p, "DYN_KW")
+        let _ = parse_path_type(p)
+        inner = p_complete(p, m, "DYN_TYPE")
     } else if is_path_start(p) {
         inner = parse_path_type(p)
     } else {
@@ -126,6 +162,15 @@ public func parse_type(p: Parser) {
     if p_at(p, "QUESTION") {
         let m = p_precede(p, inner)
         p_bump(p)
-        let _ = p_complete(p, m, "OPTIONAL_TYPE")
+        inner = p_complete(p, m, "OPTIONAL_TYPE")
+    }
+    if allow_refinement && p_at(p, "L_CURLY") && p_nth(p, 1) == "IDENT" && p_nth(p, 2) == "PIPE" {
+        let m = p_precede(p, inner)
+        p_bump(p)
+        parse_name_ref(p)
+        p_bump(p)
+        parse_expr(p)
+        let _ = p_expect(p, "R_CURLY")
+        inner = p_complete(p, m, "REFINEMENT_TYPE")
     }
 }

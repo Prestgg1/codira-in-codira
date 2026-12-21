@@ -5,7 +5,7 @@ import root.parser.{
 }
 import root.grammar_paths.{is_path_start, parse_expr_path, parse_type_path, parse_name_ref}
 import root.grammar_patterns.{is_literal_first, parse_literal_node, parse_pattern}
-import root.grammar_types.{parse_type, parse_ascription}
+import root.grammar_types.{parse_type, parse_type_no_refinement, parse_ascription}
 
 struct OpInfo {
     bp: u8,
@@ -441,7 +441,7 @@ func parse_expr_bp(p: Parser, min_bp: u8, allow_struct: bool) -> usize {
         if op.kind == "AS_KW" {
             let m = p_precede(p, lhs)
             p_bump(p)
-            parse_type(p)
+            parse_type_no_refinement(p)
             lhs = p_complete(p, m, "CAST_EXPR")
         } else if op.kind == "DOTDOT" || op.kind == "DOTDOTEQ" {
             let m = p_precede(p, lhs)
