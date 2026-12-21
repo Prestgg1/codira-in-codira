@@ -1,6 +1,6 @@
 import root.parser.{
     Parser, p_current, p_nth, p_at, p_at_eof, p_start, p_complete, p_abandon,
-    p_bump, p_eat, p_expect, p_error, p_error_and_bump, p_at_contextual_kw
+    p_bump, p_bump_remap, p_eat, p_expect, p_error, p_error_and_bump, p_at_contextual_kw
 }
 import root.grammar_paths.{
     parse_name, parse_name_ref, parse_opt_visibility, parse_use_path, parse_type_path
@@ -22,6 +22,10 @@ func parse_opt_attributes(p: Parser) {
             let arg_m = p_start(p)
             p_bump(p)
             while !p_at(p, "R_PAREN") && !p_at_eof(p) {
+                if p_at(p, "IDENT") && p_nth(p, 1) == "COLON" {
+                    p_bump(p)
+                    p_bump(p)
+                }
                 parse_expr(p)
                 if !p_at(p, "R_PAREN") && !p_eat(p, "COMMA") {
                     break
@@ -123,22 +127,22 @@ func parse_opt_contracts(p: Parser) {
     while true {
         if p_at(p, "REQUIRES_KW") || p_at_contextual_kw(p, "requires") {
             let cm = p_start(p)
-            p_bump(p)
+            p_bump_remap(p, "REQUIRES_KW")
             parse_expr(p)
             let _ = p_complete(p, cm, "REQUIRES_CLAUSE")
         } else if p_at(p, "ENSURES_KW") || p_at_contextual_kw(p, "ensures") {
             let cm = p_start(p)
-            p_bump(p)
+            p_bump_remap(p, "ENSURES_KW")
             parse_expr(p)
             let _ = p_complete(p, cm, "ENSURES_CLAUSE")
         } else if p_at(p, "DECREASES_KW") || p_at_contextual_kw(p, "decreases") {
             let cm = p_start(p)
-            p_bump(p)
+            p_bump_remap(p, "DECREASES_KW")
             parse_expr(p)
             let _ = p_complete(p, cm, "DECREASES_CLAUSE")
         } else if p_at(p, "MODIFIES_KW") || p_at_contextual_kw(p, "modifies") {
             let cm = p_start(p)
-            p_bump(p)
+            p_bump_remap(p, "MODIFIES_KW")
             parse_expr(p)
             let _ = p_complete(p, cm, "MODIFIES_CLAUSE")
         } else {

@@ -18,6 +18,9 @@ func current_bin_op(p: Parser) -> OpInfo {
     let k1 = p_nth(p, 1)
     let k2 = p_nth(p, 2)
     if p_adj3(p) {
+        if k0 == "EQ" && k1 == "EQ" && k2 == "GT" {
+            return OpInfo { bp: 2u8, len: 3, kind: "IMPLIES" }
+        }
         if k0 == "DOT" && k1 == "DOT" && k2 == "EQ" {
             return OpInfo { bp: 2u8, len: 3, kind: "DOTDOTEQ" }
         }
