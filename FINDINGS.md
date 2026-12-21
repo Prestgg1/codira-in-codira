@@ -6,6 +6,8 @@ All compiler, standard library, and language-surface issues encountered while im
 
 ## 1. `std.cmp.cmp` fails Z3 verification in 26.12, breaking `Map`, `Set`, and every prelude name (`Result`, `Error`, `Iterator`, ...)
 
+- **Upstream issue:** #185
+
 Whenever a program references any prelude name (`Result`, `Error`, `AnyError`, `Eq`, `Ord`, `From`, `Into`, `Iterator`) — even if explicitly imported — `std.core.prelude` is loaded, which re-exports `Eq` and `Ord` from `std.cmp.cmp`. In Codira 26.12, `std/cmp/cmp.code:56` (`same_bytes`) fails the verifier's `readable` check, preventing any program using `Result`, `Error`, `std.collections.map`, `std.collections.set`, or `std.fs.file` (with `Result` matching) from compiling.
 
 - **Related upstream issue:** None found matching `std.cmp.cmp` / `same_bytes` (related std status tracking: `#163`).
@@ -39,7 +41,7 @@ Whenever a program references any prelude name (`Result`, `Error`, `AnyError`, `
 
 `std.sys.arg.argv(i)` returns `String?`, while `std.fs.file.read_to_string(path: str)`, `read_file(path: str)`, and `std.fs.fs.fs_open(path: str, flags: u32)` all require `str` (static string slice). Because `String` does not coerce to `str` and there is no `String -> str` borrow conversion, a CLI tool cannot open a file path from `argv` using the documented `std.fs` APIs.
 
-- **Related upstream issue:** None found.
+- **Upstream issue:** #186
 - **Minimal reproducer (`src/mod.code`):**
   ```codira
   import std.sys.arg.{argv}
@@ -73,7 +75,7 @@ Whenever a program references any prelude name (`Result`, `Error`, `AnyError`, `
 
 Returning a local variable of type `[u8]` from a function returning `[u8]?` coerces implicitly to `Optional`, but returning a slice expression `xs[0..n]` directly does not.
 
-- **Related upstream issue:** None found.
+- **Upstream issue:** #187
 - **Minimal reproducer (`src/mod.code`):**
   ```codira
   func take_prefix(xs: [u8], n: usize) -> [u8]? {
@@ -105,7 +107,7 @@ Returning a local variable of type `[u8]` from a function returning `[u8]?` coer
 
 While slice expressions support `..=`, `match` pattern grammar does not accept inclusive range patterns like `48u8..=57u8 -> true`, requiring chained `if`/`else` comparisons for character-class dispatch.
 
-- **Related upstream issue:** None found.
+- **Upstream issue:** #188
 - **Minimal reproducer (`src/mod.code`):**
   ```codira
   func is_digit(b: u8) -> bool {
@@ -140,7 +142,7 @@ While slice expressions support `..=`, `match` pattern grammar does not accept i
 
 Running the top-level `codira` binary with `--help`, `-h`, or `help` exits with status 2 and an error message instead of printing CLI subcommands (`codira build --help` works).
 
-- **Related upstream issue:** None found.
+- **Upstream issue:** #189
 - **Minimal reproducer:** N/A (CLI invocation only).
 - **Exact compiler command:**
   ```bash
