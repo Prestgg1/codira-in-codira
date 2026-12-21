@@ -219,6 +219,9 @@ func parse_continue_expr(p: Parser) -> usize {
 func parse_let_stmt(p: Parser) {
     let m = p_start(p)
     p_bump(p)
+    if p_at_contextual_kw(p, "mut") && p_nth(p, 1) != "COLON" && p_nth(p, 1) != "EQ" {
+        p_bump_remap(p, "MUT_KW")
+    }
     parse_pattern(p)
     if p_at(p, "COLON") {
         parse_ascription(p)

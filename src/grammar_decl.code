@@ -66,7 +66,9 @@ func parse_param_list(p: Parser) {
     while !p_at(p, "R_PAREN") && !p_at_eof(p) {
         if p_at(p, "SELF_KW") {
             let sm = p_start(p)
+            let nm = p_start(p)
             p_bump(p)
+            let _ = p_complete(p, nm, "NAME")
             let _ = p_complete(p, sm, "SELF_PARAM")
         } else {
             let pm = p_start(p)
