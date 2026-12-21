@@ -1,0 +1,131 @@
+import root.parser.{
+    Parser, p_current, p_nth, p_at, p_at_eof, p_start, p_complete, p_precede,
+    p_bump, p_eat, p_expect, p_error
+}
+import root.grammar_paths.{is_path_start, parse_type_path}
+
+public func is_type_first(p: Parser) -> bool {
+    let k = p_current(p)
+    k == "NEVER_KW" || k == "L_BRACK" || k == "L_PAREN"
+        || k == "AMP" || k == "FUNC_KW" || is_path_start(p)
+}
+
+public func parse_ascription(p: Parser) {
+    let _ = p_expect(p, "COLON")
+    parse_type(p)
+}
+
+public func parse_ret_type(p: Parser) {
+    if p_at(p, "THIN_ARROW") {
+        let m = p_start(p)
+        p_bump(p)
+        parse_type(p)
+        let _ = p_complete(p, m, "RET_TYPE")
+    }
+}
+
+public func parse_generic_arg_list(p: Parser) {
+    let m = p_start(p)
+    p_bump(p)
+    while !p_at(p, "R_BRACK") && !p_at_eof(p) {
+        parse_type(p)
+        if !p_at(p, "R_BRACK") && !p_eat(p, "COMMA") {
+            break
+        }
+    }
+    let _ = p_expect(p, "R_BRACK")
+    let _ = p_complete(p, m, "GENERIC_ARG_LIST")
+}
+
+func parse_path_type(p: Parser) -> usize {
+    let m = p_start(p)
+    parse_type_path(p)
+    if p_at(p, "L_BRACK") {
+        parse_generic_arg_list(p)
+    }
+    p_complete(p, m, "PATH_TYPE")
+}
+
+func parse_array_type(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    parse_type(p)
+    let _ = p_expect(p, "R_BRACK")
+    p_complete(p, m, "ARRAY_TYPE")
+}
+
+func parse_paren_or_tuple_type(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    var saw_comma = false
+    var elem_count: usize = 0
+    while !p_at(p, "R_PAREN") && !p_at_eof(p) {
+        parse_type(p)
+        elem_count += 1
+        if p_at(p, "COMMA") {
+            p_bump(p)
+            saw_comma = true
+        } else {
+            break
+        }
+    }
+    let _ = p_expect(p, "R_PAREN")
+    if elem_count == 1 && !saw_comma {
+        return p_complete(p, m, "PAREN_TYPE")
+    }
+    p_complete(p, m, "TUPLE_TYPE")
+}
+
+func parse_reference_type(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    parse_type(p)
+    p_complete(p, m, "REFERENCE_TYPE")
+}
+
+func parse_never_type(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    p_complete(p, m, "NEVER_TYPE")
+}
+
+func parse_function_type(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    let _ = p_expect(p, "L_PAREN")
+    while !p_at(p, "R_PAREN") && !p_at_eof(p) {
+        parse_type(p)
+        if !p_at(p, "R_PAREN") && !p_eat(p, "COMMA") {
+            break
+        }
+    }
+    let _ = p_expect(p, "R_PAREN")
+    parse_ret_type(p)
+    p_complete(p, m, "FUNCTION_TYPE")
+}
+
+public func parse_type(p: Parser) {
+    let k = p_current(p)
+    var inner: usize = 0
+    if k == "L_BRACK" {
+        inner = parse_array_type(p)
+    } else if k == "L_PAREN" {
+        inner = parse_paren_or_tuple_type(p)
+    } else if k == "AMP" {
+        inner = parse_reference_type(p)
+    } else if k == "FUNC_KW" {
+        inner = parse_function_type(p)
+    } else if k == "NEVER_KW" {
+        inner = parse_never_type(p)
+    } else if is_path_start(p) {
+        inner = parse_path_type(p)
+    } else {
+        p_error(p, "expected type")
+        return
+    }
+    if p_at(p, "QUESTION") {
+        let m = p_precede(p, inner)
+        p_bump(p)
+        let _ = p_complete(p, m, "OPTIONAL_TYPE")
+    }
+}

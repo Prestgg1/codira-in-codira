@@ -1,0 +1,110 @@
+import root.parser.{
+    Parser, p_current, p_nth, p_at, p_at_eof, p_start, p_complete, p_precede,
+    p_bump, p_bump_remap, p_error, p_error_and_bump
+}
+
+public func is_kw_usable_as_name(k: str) -> bool {
+    k == "ROOT_KW" || k == "INIT_KW" || k == "EXTEND_KW"
+        || k == "TYPE_KW" || k == "SUPERVISOR_KW" || k == "CHILD_KW"
+}
+
+public func is_kw_usable_as_value_name(k: str) -> bool {
+    k == "INIT_KW" || k == "EXTEND_KW" || k == "TYPE_KW"
+        || k == "SUPERVISOR_KW" || k == "CHILD_KW"
+}
+
+public func root_is_package_keyword(p: Parser) -> bool {
+    p_at(p, "ROOT_KW") && p_nth(p, 1) == "DOT"
+}
+
+public func is_path_start(p: Parser) -> bool {
+    let k = p_current(p)
+    k == "IDENT" || k == "SELF_KW" || k == "SUPER_KW"
+        || k == "ROOT_KW" || k == "RESUME_KW"
+        || is_kw_usable_as_value_name(k)
+}
+
+public func parse_name(p: Parser) {
+    if p_at(p, "IDENT") {
+        let m = p_start(p)
+        p_bump(p)
+        let _ = p_complete(p, m, "NAME")
+    } else if is_kw_usable_as_name(p_current(p)) {
+        let m = p_start(p)
+        p_bump_remap(p, "IDENT")
+        let _ = p_complete(p, m, "NAME")
+    } else {
+        p_error(p, "expected a name")
+    }
+}
+
+public func parse_name_ref(p: Parser) {
+    if p_at(p, "IDENT") {
+        let m = p_start(p)
+        p_bump(p)
+        let _ = p_complete(p, m, "NAME_REF")
+    } else if is_kw_usable_as_name(p_current(p)) {
+        let m = p_start(p)
+        p_bump_remap(p, "IDENT")
+        let _ = p_complete(p, m, "NAME_REF")
+    } else {
+        p_error_and_bump(p, "expected identifier")
+    }
+}
+
+public func parse_opt_visibility(p: Parser) -> bool {
+    if p_at(p, "PUBLIC_KW") || p_at(p, "INTERNAL_KW") {
+        let m = p_start(p)
+        p_bump(p)
+        let _ = p_complete(p, m, "VISIBILITY")
+        return true
+    }
+    false
+}
+
+func parse_path_segment(p: Parser) {
+    let m = p_start(p)
+    let k = p_current(p)
+    if k == "IDENT" || is_kw_usable_as_value_name(k) {
+        parse_name_ref(p)
+    } else if k == "ROOT_KW" && !root_is_package_keyword(p) {
+        parse_name_ref(p)
+    } else if k == "SUPER_KW" || k == "ROOT_KW" || k == "SELF_KW" || k == "RESUME_KW" {
+        p_bump(p)
+    } else {
+        p_error(p, "expected identifier")
+    }
+    let _ = p_complete(p, m, "PATH_SEGMENT")
+}
+
+public func parse_expr_path(p: Parser) {
+    let m = p_start(p)
+    parse_path_segment(p)
+    let _ = p_complete(p, m, "PATH")
+}
+
+public func parse_path(p: Parser) {
+    let m = p_start(p)
+    parse_path_segment(p)
+    var qualifier = p_complete(p, m, "PATH")
+    while true {
+        let next = p_nth(p, 1)
+        let use_tree = next == "STAR" || next == "L_CURLY"
+        if p_at(p, "DOT") && !use_tree {
+            let pm = p_precede(p, qualifier)
+            p_bump(p)
+            parse_path_segment(p)
+            qualifier = p_complete(p, pm, "PATH")
+        } else {
+            break
+        }
+    }
+}
+
+public func parse_type_path(p: Parser) {
+    parse_path(p)
+}
+
+public func parse_use_path(p: Parser) {
+    parse_path(p)
+}

@@ -1,0 +1,114 @@
+import root.parser.{
+    Parser, p_current, p_nth, p_at, p_at_eof, p_start, p_complete,
+    p_bump, p_expect, p_error
+}
+import root.grammar_paths.{
+    is_kw_usable_as_name, is_path_start, parse_name, parse_type_path
+}
+
+public func is_literal_first(k: str) -> bool {
+    k == "INT_NUMBER" || k == "FLOAT_NUMBER" || k == "STRING"
+        || k == "TRUE_KW" || k == "FALSE_KW" || k == "NIL_KW"
+}
+
+public func parse_literal_node(p: Parser) {
+    let m = p_start(p)
+    if is_literal_first(p_current(p)) {
+        p_bump(p)
+    } else {
+        p_error(p, "expected literal")
+    }
+    let _ = p_complete(p, m, "LITERAL")
+}
+
+func parse_placeholder_pat(p: Parser) {
+    let m = p_start(p)
+    p_bump(p)
+    let _ = p_complete(p, m, "PLACEHOLDER_PAT")
+}
+
+func parse_literal_pat(p: Parser) {
+    let m = p_start(p)
+    if p_at(p, "MINUS") {
+        p_bump(p)
+    }
+    parse_literal_node(p)
+    let _ = p_complete(p, m, "LITERAL_PAT")
+}
+
+func parse_bind_pat(p: Parser) {
+    let m = p_start(p)
+    parse_name(p)
+    let _ = p_complete(p, m, "BIND_PAT")
+}
+
+func parse_path_like_pat(p: Parser) {
+    let k = p_current(p)
+    let starts_a_name = k == "IDENT" || is_kw_usable_as_name(k)
+    let next = p_nth(p, 1)
+    if starts_a_name && next != "DOT" && next != "L_PAREN" {
+        parse_bind_pat(p)
+        return
+    }
+    let m = p_start(p)
+    parse_type_path(p)
+    if p_at(p, "L_PAREN") {
+        p_bump(p)
+        while !p_at(p, "R_PAREN") && !p_at_eof(p) {
+            parse_pattern(p)
+            if !p_at(p, "R_PAREN") && !p_expect(p, "COMMA") {
+                break
+            }
+        }
+        p_expect(p, "R_PAREN")
+        let _ = p_complete(p, m, "TUPLE_STRUCT_PAT")
+    } else {
+        let _ = p_complete(p, m, "PATH_PAT")
+    }
+}
+
+func parse_tuple_pat(p: Parser) {
+    let m = p_start(p)
+    p_bump(p)
+    var saw_comma = false
+    var elem_count: usize = 0
+    while !p_at(p, "R_PAREN") && !p_at_eof(p) {
+        parse_pattern(p)
+        elem_count += 1
+        if p_at(p, "COMMA") {
+            p_bump(p)
+            saw_comma = true
+        } else {
+            break
+        }
+    }
+    p_expect(p, "R_PAREN")
+    if elem_count == 1 && !saw_comma {
+        let _ = p_complete(p, m, "PAREN_PAT")
+    } else {
+        let _ = p_complete(p, m, "TUPLE_PAT")
+    }
+}
+
+public func parse_pattern(p: Parser) {
+    let k = p_current(p)
+    if is_literal_first(k) || k == "MINUS" {
+        parse_literal_pat(p)
+        return
+    }
+    if is_path_start(p) {
+        parse_path_like_pat(p)
+        return
+    }
+    if is_kw_usable_as_name(k) {
+        parse_bind_pat(p)
+        return
+    }
+    if k == "UNDERSCORE" {
+        parse_placeholder_pat(p)
+    } else if k == "L_PAREN" {
+        parse_tuple_pat(p)
+    } else {
+        p_error(p, "expected pattern")
+    }
+}

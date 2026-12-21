@@ -29,6 +29,7 @@ def main():
     parser = argparse.ArgumentParser(description="Compare codira-lex vs ref-lex on .code files")
     parser.add_argument("--codira-lex", default=DEFAULT_CODIRA_LEX)
     parser.add_argument("--ref-lex", default=DEFAULT_REF_LEX)
+    parser.add_argument("--parse", action="store_true", help="Compare parse trees (--parse) instead of tokens")
     parser.add_argument("--max-diffs", type=int, default=5, help="Max diff samples to print")
     parser.add_argument("dirs", nargs="*", default=DEFAULT_DIRS)
     args = parser.parse_args()
@@ -44,13 +45,14 @@ def main():
     ref_failed = []
 
     t0 = time.monotonic()
+    extra = ["--parse"] if args.parse else []
     for path in files:
-        ref_res = subprocess.run([args.ref_lex, path], capture_output=True)
+        ref_res = subprocess.run([args.ref_lex, *extra, path], capture_output=True)
         if ref_res.returncode != 0:
             ref_failed.append((path, ref_res.returncode, ref_res.stderr.decode("utf-8", "replace")))
             continue
 
-        codira_res = subprocess.run([args.codira_lex, path], capture_output=True)
+        codira_res = subprocess.run([args.codira_lex, *extra, path], capture_output=True)
         if codira_res.returncode != 0:
             crashed.append((path, codira_res.returncode, codira_res.stderr.decode("utf-8", "replace")))
             continue

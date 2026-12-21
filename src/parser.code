@@ -1,4 +1,7 @@
 import root.token.{Token}
+import root.grammar_paths.{parse_name}
+import root.grammar_patterns.{parse_literal_node}
+import root.grammar_types.{parse_ascription}
 
 public struct Event {
     public tag: u8,
@@ -135,6 +138,29 @@ public func p_bump(p: Parser) {
     p.pos += 1
 }
 
+public func p_bump_remap(p: Parser, kind: str) {
+    if p.pos >= p.non_trivia.len() {
+        return
+    }
+    let ti = p.non_trivia[p.pos]
+    p.events.push(Event {
+        tag: 2u8,
+        kind: kind,
+        forward_parent: 0,
+        tok_idx: ti,
+    })
+    p.pos += 1
+}
+
+public func p_error_and_bump(p: Parser, msg: str) {
+    let m = p_start(p)
+    p_error(p, msg)
+    if !p_at_eof(p) {
+        p_bump(p)
+    }
+    let _ = p_complete(p, m, "ERROR")
+}
+
 public func p_eat(p: Parser, kind: str) -> bool {
     if p_at(p, kind) {
         p_bump(p)
@@ -165,27 +191,18 @@ public func p_expect(p: Parser, kind: str) -> bool {
 
 // ---- Minimal bootstrap grammar (will be expanded in grammar_*.code) ----
 
-func parse_name(p: Parser) {
-    let m = p_start(p)
-    p_expect(p, "IDENT")
-    let _ = p_complete(p, m, "NAME")
-}
-
-func parse_literal(p: Parser) {
-    let m = p_start(p)
-    p_bump(p)
-    let _ = p_complete(p, m, "LITERAL")
-}
-
 func parse_const_def(p: Parser) {
     let m = p_start(p)
     p_bump(p)
     parse_name(p)
-    if p_at(p, "EQ") {
+    if p_at(p, "COLON") {
+        parse_ascription(p)
+    } else if p_at(p, "EQ") {
         p_error(p, "a module-level binding must declare its type")
-        p_bump(p)
+    }
+    if p_eat(p, "EQ") {
         if !p_at_eof(p) {
-            parse_literal(p)
+            parse_literal_node(p)
         }
     }
     let _ = p_complete(p, m, "CONST_DEF")
@@ -365,7 +382,7 @@ public func dump_parse_tree(text: String, p: Parser) -> String {
             let t = p.tokens[ev.tok_idx]
             items.push(TreeItem {
                 is_node: false,
-                kind: t.kind,
+                kind: ev.kind,
                 start: t.start,
                 end: t.end,
                 depth: open_stack.len(),
