@@ -1,52 +1,65 @@
 import root.parser.{
     Parser, p_current, p_nth, p_at, p_at_eof, p_start, p_complete, p_precede,
-    p_bump, p_eat, p_expect, p_error, p_has_newline_before
+    p_bump, p_bump_n, p_eat, p_expect, p_error, p_has_newline_before,
+    p_adj2, p_adj3, p_expect_thin_arrow
 }
-import root.grammar_paths.{is_path_start, parse_expr_path, parse_name_ref}
+import root.grammar_paths.{is_path_start, parse_expr_path, parse_type_path, parse_name_ref}
 import root.grammar_patterns.{is_literal_first, parse_literal_node, parse_pattern}
 import root.grammar_types.{parse_type, parse_ascription}
 
-func bin_op_bp(k: str) -> u8 {
-    if k == "EQ" || k == "PLUSEQ" || k == "MINUSEQ" || k == "STAREQ"
-        || k == "SLASHEQ" || k == "PERCENTEQ" || k == "AMPEQ" || k == "PIPEEQ"
-        || k == "CARETEQ" || k == "SHLEQ" || k == "SHREQ" {
-        return 1u8
+struct OpInfo {
+    bp: u8,
+    len: usize,
+    kind: str,
+}
+
+func current_bin_op(p: Parser) -> OpInfo {
+    let k0 = p_current(p)
+    let k1 = p_nth(p, 1)
+    let k2 = p_nth(p, 2)
+    if p_adj3(p) {
+        if k0 == "DOT" && k1 == "DOT" && k2 == "EQ" {
+            return OpInfo { bp: 2u8, len: 3, kind: "DOTDOTEQ" }
+        }
+        if k0 == "LT" && k1 == "LT" && k2 == "EQ" {
+            return OpInfo { bp: 1u8, len: 3, kind: "SHLEQ" }
+        }
+        if k0 == "GT" && k1 == "GT" && k2 == "EQ" {
+            return OpInfo { bp: 1u8, len: 3, kind: "SHREQ" }
+        }
     }
-    if k == "DOTDOT" || k == "DOTDOTEQ" {
-        return 2u8
+    if p_adj2(p) {
+        if k0 == "PLUS" && k1 == "EQ" { return OpInfo { bp: 1u8, len: 2, kind: "PLUSEQ" } }
+        if k0 == "MINUS" && k1 == "EQ" { return OpInfo { bp: 1u8, len: 2, kind: "MINUSEQ" } }
+        if k0 == "STAR" && k1 == "EQ" { return OpInfo { bp: 1u8, len: 2, kind: "STAREQ" } }
+        if k0 == "SLASH" && k1 == "EQ" { return OpInfo { bp: 1u8, len: 2, kind: "SLASHEQ" } }
+        if k0 == "PERCENT" && k1 == "EQ" { return OpInfo { bp: 1u8, len: 2, kind: "PERCENTEQ" } }
+        if k0 == "AMP" && k1 == "EQ" { return OpInfo { bp: 1u8, len: 2, kind: "AMPEQ" } }
+        if k0 == "PIPE" && k1 == "EQ" { return OpInfo { bp: 1u8, len: 2, kind: "PIPEEQ" } }
+        if k0 == "CARET" && k1 == "EQ" { return OpInfo { bp: 1u8, len: 2, kind: "CARETEQ" } }
+        if k0 == "DOT" && k1 == "DOT" { return OpInfo { bp: 2u8, len: 2, kind: "DOTDOT" } }
+        if k0 == "PIPE" && k1 == "PIPE" { return OpInfo { bp: 3u8, len: 2, kind: "PIPE2" } }
+        if k0 == "AMP" && k1 == "AMP" { return OpInfo { bp: 4u8, len: 2, kind: "AMP2" } }
+        if k0 == "EQ" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "EQ2" } }
+        if k0 == "BANG" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "NEQ" } }
+        if k0 == "LT" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "LTEQ" } }
+        if k0 == "GT" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "GTEQ" } }
+        if k0 == "LT" && k1 == "LT" { return OpInfo { bp: 9u8, len: 2, kind: "SHL" } }
+        if k0 == "GT" && k1 == "GT" { return OpInfo { bp: 9u8, len: 2, kind: "SHR" } }
     }
-    if k == "PIPEPIPE" {
-        return 3u8
-    }
-    if k == "AMPAMP" {
-        return 4u8
-    }
-    if k == "EQ2" || k == "NEQ" || k == "L_ANGLE" || k == "LTEQ"
-        || k == "R_ANGLE" || k == "GTEQ" {
-        return 5u8
-    }
-    if k == "PIPE" {
-        return 6u8
-    }
-    if k == "CARET" {
-        return 7u8
-    }
-    if k == "AMP" {
-        return 8u8
-    }
-    if k == "SHL" || k == "SHR" {
-        return 9u8
-    }
-    if k == "PLUS" || k == "MINUS" {
-        return 10u8
-    }
-    if k == "STAR" || k == "SLASH" || k == "PERCENT" {
-        return 11u8
-    }
-    if k == "AS_KW" {
-        return 12u8
-    }
-    0u8
+    if k0 == "EQ" { return OpInfo { bp: 1u8, len: 1, kind: "EQ" } }
+    if k0 == "LT" { return OpInfo { bp: 5u8, len: 1, kind: "LT" } }
+    if k0 == "GT" { return OpInfo { bp: 5u8, len: 1, kind: "GT" } }
+    if k0 == "PIPE" { return OpInfo { bp: 6u8, len: 1, kind: "PIPE" } }
+    if k0 == "CARET" { return OpInfo { bp: 7u8, len: 1, kind: "CARET" } }
+    if k0 == "AMP" { return OpInfo { bp: 8u8, len: 1, kind: "AMP" } }
+    if k0 == "PLUS" { return OpInfo { bp: 10u8, len: 1, kind: "PLUS" } }
+    if k0 == "MINUS" { return OpInfo { bp: 10u8, len: 1, kind: "MINUS" } }
+    if k0 == "STAR" { return OpInfo { bp: 11u8, len: 1, kind: "STAR" } }
+    if k0 == "SLASH" { return OpInfo { bp: 11u8, len: 1, kind: "SLASH" } }
+    if k0 == "PERCENT" { return OpInfo { bp: 11u8, len: 1, kind: "PERCENT" } }
+    if k0 == "AS_KW" { return OpInfo { bp: 12u8, len: 1, kind: "AS_KW" } }
+    OpInfo { bp: 0u8, len: 0, kind: "" }
 }
 
 func is_right_assoc(bp: u8) -> bool {
@@ -164,7 +177,7 @@ func parse_match_expr(p: Parser) -> usize {
         let before = p.pos
         let arm_m = p_start(p)
         parse_pattern(p)
-        let _ = p_expect(p, "THIN_ARROW")
+        let _ = p_expect_thin_arrow(p)
         parse_expr(p)
         let _ = p_eat(p, "COMMA")
         let _ = p_complete(p, arm_m, "MATCH_ARM")
@@ -277,6 +290,30 @@ func parse_atom_expr(p: Parser, allow_struct: bool) -> usize {
         return parse_paren_or_tuple_expr(p)
     }
     if is_path_start(p) {
+        if allow_struct && p_nth(p, 1) == "L_CURLY" {
+            let m = p_start(p)
+            let tm = p_start(p)
+            parse_type_path(p)
+            let _ = p_complete(p, tm, "PATH_TYPE")
+            let lm = p_start(p)
+            p_bump(p)
+            while !p_at(p, "R_CURLY") && !p_at_eof(p) {
+                let before = p.pos
+                let fm = p_start(p)
+                parse_name_ref(p)
+                if p_eat(p, "COLON") {
+                    parse_expr(p)
+                }
+                let _ = p_complete(p, fm, "RECORD_FIELD")
+                let _ = p_eat(p, "COMMA")
+                if p.pos == before {
+                    p_bump(p)
+                }
+            }
+            let _ = p_expect(p, "R_CURLY")
+            let _ = p_complete(p, lm, "RECORD_FIELD_LIST")
+            return p_complete(p, m, "RECORD_LIT")
+        }
         let m = p_start(p)
         parse_expr_path(p)
         return p_complete(p, m, "PATH_EXPR")
@@ -344,25 +381,24 @@ func parse_lhs(p: Parser, allow_struct: bool) -> usize {
 func parse_expr_bp(p: Parser, min_bp: u8, allow_struct: bool) -> usize {
     var lhs = parse_lhs(p, allow_struct)
     while true {
-        let k = p_current(p)
-        let bp = bin_op_bp(k)
-        if bp == 0u8 || bp < min_bp {
+        let op = current_bin_op(p)
+        if op.bp == 0u8 || op.bp < min_bp {
             break
         }
-        if k == "AS_KW" {
+        if op.kind == "AS_KW" {
             let m = p_precede(p, lhs)
             p_bump(p)
             parse_type(p)
             lhs = p_complete(p, m, "CAST_EXPR")
-        } else if k == "DOTDOT" || k == "DOTDOTEQ" {
+        } else if op.kind == "DOTDOT" || op.kind == "DOTDOTEQ" {
             let m = p_precede(p, lhs)
-            p_bump(p)
-            let _ = parse_expr_bp(p, bp + 1u8, allow_struct)
+            p_bump_n(p, op.len, op.kind)
+            let _ = parse_expr_bp(p, op.bp + 1u8, allow_struct)
             lhs = p_complete(p, m, "RANGE_EXPR")
         } else {
             let m = p_precede(p, lhs)
-            p_bump(p)
-            let next_bp = if is_right_assoc(bp) { bp } else { bp + 1u8 }
+            p_bump_n(p, op.len, op.kind)
+            let next_bp = if is_right_assoc(op.bp) { op.bp } else { op.bp + 1u8 }
             let _ = parse_expr_bp(p, next_bp, allow_struct)
             lhs = p_complete(p, m, "BIN_EXPR")
         }

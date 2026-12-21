@@ -6,6 +6,7 @@ public struct Event {
     public kind: str,
     public forward_parent: usize,
     public tok_idx: usize,
+    public tok_count: usize,
 }
 
 public struct ParseError {
@@ -125,6 +126,7 @@ public func p_start(p: Parser) -> usize {
         kind: "TOMBSTONE",
         forward_parent: 0,
         tok_idx: 0,
+        tok_count: 0,
     })
     idx
 }
@@ -135,12 +137,14 @@ public func p_complete(p: Parser, m: usize, kind: str) -> usize {
         kind: kind,
         forward_parent: 0,
         tok_idx: 0,
+        tok_count: 0,
     }
     p.events.push(Event {
         tag: 1u8,
         kind: "",
         forward_parent: 0,
         tok_idx: 0,
+        tok_count: 0,
     })
     m
 }
@@ -151,6 +155,7 @@ public func p_abandon(p: Parser, m: usize) {
         kind: "TOMBSTONE",
         forward_parent: 0,
         tok_idx: 0,
+        tok_count: 0,
     }
 }
 
@@ -162,6 +167,7 @@ public func p_precede(p: Parser, cm: usize) -> usize {
         kind: old.kind,
         forward_parent: new_m - cm,
         tok_idx: old.tok_idx,
+        tok_count: old.tok_count,
     }
     new_m
 }
@@ -176,6 +182,7 @@ public func p_bump(p: Parser) {
         kind: p.tokens[ti].kind,
         forward_parent: 0,
         tok_idx: ti,
+        tok_count: 1,
     })
     p.pos += 1
 }
@@ -190,8 +197,59 @@ public func p_bump_remap(p: Parser, kind: str) {
         kind: kind,
         forward_parent: 0,
         tok_idx: ti,
+        tok_count: 1,
     })
     p.pos += 1
+}
+
+public func p_bump_n(p: Parser, n: usize, kind: str) {
+    if p.pos + n > p.non_trivia.len() {
+        return
+    }
+    let ti = p.non_trivia[p.pos]
+    p.events.push(Event {
+        tag: 2u8,
+        kind: kind,
+        forward_parent: 0,
+        tok_idx: ti,
+        tok_count: n,
+    })
+    p.pos += n
+}
+
+public func p_adj2(p: Parser) -> bool {
+    if p.pos + 1 >= p.non_trivia.len() {
+        return false
+    }
+    p.non_trivia[p.pos + 1] == p.non_trivia[p.pos] + 1
+}
+
+public func p_adj3(p: Parser) -> bool {
+    if p.pos + 2 >= p.non_trivia.len() {
+        return false
+    }
+    let base = p.non_trivia[p.pos]
+    p.non_trivia[p.pos + 1] == base + 1 && p.non_trivia[p.pos + 2] == base + 2
+}
+
+public func p_at_thin_arrow(p: Parser) -> bool {
+    p_at(p, "MINUS") && p_nth(p, 1) == "GT" && p_adj2(p)
+}
+
+public func p_eat_thin_arrow(p: Parser) -> bool {
+    if p_at_thin_arrow(p) {
+        p_bump_n(p, 2, "THIN_ARROW")
+        return true
+    }
+    false
+}
+
+public func p_expect_thin_arrow(p: Parser) -> bool {
+    if p_eat_thin_arrow(p) {
+        return true
+    }
+    p_error(p, "expected THIN_ARROW")
+    false
 }
 
 public func p_error_and_bump(p: Parser, msg: str) {
@@ -396,16 +454,18 @@ public func dump_parse_tree(text: String, p: Parser) -> String {
                 })
                 tok_cursor += 1
             }
-            let t = p.tokens[ev.tok_idx]
+            let t_first = p.tokens[ev.tok_idx]
+            let cnt = if ev.tok_count == 0 { 1 } else { ev.tok_count }
+            let t_last = p.tokens[ev.tok_idx + cnt - 1]
             items.push(TreeItem {
                 is_node: false,
                 kind: ev.kind,
-                start: t.start,
-                end: t.end,
+                start: t_first.start,
+                end: t_last.end,
                 depth: open_stack.len(),
                 tok_idx: ev.tok_idx,
             })
-            tok_cursor = ev.tok_idx + 1
+            tok_cursor = ev.tok_idx + cnt
         }
         ei += 1
     }

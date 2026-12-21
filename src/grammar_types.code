@@ -1,6 +1,6 @@
 import root.parser.{
     Parser, p_current, p_nth, p_at, p_at_eof, p_start, p_complete, p_precede,
-    p_bump, p_eat, p_expect, p_error
+    p_bump, p_eat, p_expect, p_error, p_at_thin_arrow, p_eat_thin_arrow
 }
 import root.grammar_paths.{is_path_start, parse_type_path}
 
@@ -16,9 +16,9 @@ public func parse_ascription(p: Parser) {
 }
 
 public func parse_ret_type(p: Parser) {
-    if p_at(p, "THIN_ARROW") {
+    if p_at_thin_arrow(p) {
         let m = p_start(p)
-        p_bump(p)
+        let _ = p_eat_thin_arrow(p)
         parse_type(p)
         let _ = p_complete(p, m, "RET_TYPE")
     }
