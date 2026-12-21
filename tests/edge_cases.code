@@ -1,0 +1,15 @@
+// line comment at top
+/* block /* nested */ comment */
+0 0u8 0i64 0xdead_beef_u64 0b1010_0101 0o755_u32
+1.0 1.5e-3f32 1e+10 0e0 1_000.25_f64
+0..10 0..=10 x..1 ... 1.foo 1._
+t.0 t.12 t.01 t.0.1
+_ _foo __
+"hello" "a\"b\\c\n" "" 'a' '\'' '\\'
+f"x = {x} \"quoted\" \\"
+as break child class comptime do effect else enum extend extern false for func handle if import in init internal let loop macro match never nil override perform public resume return root self spawn static struct super supervisor trait true type uses var where while
+inout mut dyn default select continue unit
+== != <= >= -> <- && || << >> ==> <==> += -= *= /= %= <<= >>= &= |= ^=
+$ ` € 🚀
+/* unclosed block comment // with inner line */ still comment
+// eof without newline
