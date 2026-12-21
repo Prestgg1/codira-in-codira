@@ -1,0 +1,359 @@
+import root.token.{Token, symbol_kind, keyword_or_ident}
+
+func utf8_len(b0: u8) -> usize {
+    if b0 < 0x80u8 { return 1 }
+    if b0 < 0xE0u8 { return 2 }
+    if b0 < 0xF0u8 { return 3 }
+    return 4
+}
+
+func decode_cp(text: String, pos: usize) -> u32 {
+    let b0 = text.byte_at(pos) as u32
+    if b0 < 0x80u32 {
+        return b0
+    }
+    let n = text.len()
+    if b0 < 0xE0u32 && pos + 1 < n {
+        let b1 = (text.byte_at(pos + 1) as u32) & 0x3Fu32
+        return ((b0 & 0x1Fu32) << 6) | b1
+    }
+    if b0 < 0xF0u32 && pos + 2 < n {
+        let b1 = (text.byte_at(pos + 1) as u32) & 0x3Fu32
+        let b2 = (text.byte_at(pos + 2) as u32) & 0x3Fu32
+        return ((b0 & 0x0Fu32) << 12) | (b1 << 6) | b2
+    }
+    if pos + 3 < n {
+        let b1 = (text.byte_at(pos + 1) as u32) & 0x3Fu32
+        let b2 = (text.byte_at(pos + 2) as u32) & 0x3Fu32
+        let b3 = (text.byte_at(pos + 3) as u32) & 0x3Fu32
+        return ((b0 & 0x07u32) << 18) | (b1 << 12) | (b2 << 6) | b3
+    }
+    return 0xFFFDu32
+}
+
+func is_whitespace_cp(cp: u32) -> bool {
+    if cp == 32u32 || (cp >= 9u32 && cp <= 13u32) {
+        return true
+    }
+    if cp < 128u32 {
+        return false
+    }
+    if cp == 0x85u32 || cp == 0xA0u32 || cp == 0x1680u32 {
+        return true
+    }
+    if cp >= 0x2000u32 && cp <= 0x200Au32 {
+        return true
+    }
+    if cp == 0x2028u32 || cp == 0x2029u32 || cp == 0x202Fu32 || cp == 0x205Fu32 || cp == 0x3000u32 {
+        return true
+    }
+    return false
+}
+
+func is_dec_digit(b: u8) -> bool {
+    return b >= 48u8 && b <= 57u8
+}
+
+func is_hex_digit(b: u8) -> bool {
+    return (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
+}
+
+func is_ident_start_byte(b: u8) -> bool {
+    return (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || b == 95u8
+}
+
+func is_ident_continue_byte(b: u8) -> bool {
+    return (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+}
+
+func scan_whitespace(text: String, start: usize) -> usize {
+    let n = text.len()
+    var pos = start
+    while pos < n {
+        let b = text.byte_at(pos)
+        if b < 0x80u8 {
+            if b == 32u8 || (b >= 9u8 && b <= 13u8) {
+                pos += 1
+            } else {
+                break
+            }
+        } else {
+            let cp = decode_cp(text, pos)
+            if is_whitespace_cp(cp) {
+                pos += utf8_len(b)
+            } else {
+                break
+            }
+        }
+    }
+    return pos
+}
+
+func scan_line_comment(text: String, start: usize) -> usize {
+    let n = text.len()
+    var pos = start
+    while pos < n {
+        let b = text.byte_at(pos)
+        if b == 10u8 {
+            break
+        }
+        if b == 13u8 && pos + 1 < n && text.byte_at(pos + 1) == 10u8 {
+            break
+        }
+        pos += utf8_len(b)
+    }
+    return pos
+}
+
+func scan_block_comment(text: String, start: usize) -> usize {
+    let n = text.len()
+    var pos = start
+    var depth: u32 = 1
+    while depth > 0 && pos < n {
+        let b = text.byte_at(pos)
+        if b == 42u8 && pos + 1 < n && text.byte_at(pos + 1) == 47u8 {
+            depth -= 1
+            pos += 2
+        } else if b == 47u8 && pos + 1 < n && text.byte_at(pos + 1) == 42u8 {
+            depth += 1
+            pos += 2
+        } else {
+            pos += utf8_len(b)
+        }
+    }
+    return pos
+}
+
+func scan_string(text: String, start: usize, quote: u8) -> usize {
+    let n = text.len()
+    var pos = start
+    while pos < n {
+        let b = text.byte_at(pos)
+        if b == 92u8 {
+            pos += 1
+            if pos < n {
+                let nb = text.byte_at(pos)
+                if nb == 92u8 || nb == quote {
+                    pos += 1
+                }
+            }
+        } else if b == quote {
+            pos += 1
+            return pos
+        } else {
+            pos += utf8_len(b)
+        }
+    }
+    return pos
+}
+
+func scan_digits(text: String, start: usize, allow_hex: bool) -> usize {
+    let n = text.len()
+    var pos = start
+    while pos < n {
+        let b = text.byte_at(pos)
+        if b == 95u8 || is_dec_digit(b) {
+            pos += 1
+        } else if allow_hex && is_hex_digit(b) {
+            pos += 1
+        } else {
+            break
+        }
+    }
+    return pos
+}
+
+func scan_suffix(text: String, start: usize) -> usize {
+    let n = text.len()
+    var pos = start
+    if pos < n && is_ident_start_byte(text.byte_at(pos)) {
+        pos += 1
+        while pos < n && is_ident_continue_byte(text.byte_at(pos)) {
+            pos += 1
+        }
+    }
+    return pos
+}
+
+func scan_float_exponent(text: String, start: usize) -> usize {
+    let n = text.len()
+    var pos = start
+    if pos < n {
+        let b = text.byte_at(pos)
+        if b == 101u8 || b == 69u8 {
+            pos += 1
+            if pos < n {
+                let sb = text.byte_at(pos)
+                if sb == 45u8 || sb == 43u8 {
+                    pos += 1
+                }
+            }
+            pos = scan_digits(text, pos, false)
+        }
+    }
+    return pos
+}
+
+func scan_number(text: String, start: usize) -> Token {
+    let n = text.len()
+    let c = text.byte_at(start)
+    var pos = start + 1
+    if c == 48u8 {
+        if pos < n {
+            let nb = text.byte_at(pos)
+            if nb == 98u8 || nb == 111u8 {
+                pos += 1
+                pos = scan_digits(text, pos, false)
+            } else if nb == 120u8 {
+                pos += 1
+                pos = scan_digits(text, pos, true)
+            } else if is_dec_digit(nb) || nb == 95u8 || nb == 46u8 || nb == 101u8 || nb == 69u8 {
+                pos = scan_digits(text, pos, false)
+            }
+        }
+    } else {
+        pos = scan_digits(text, pos, false)
+    }
+
+    if pos < n && text.byte_at(pos) == 46u8 {
+        let is_dotdot = pos + 1 < n && text.byte_at(pos + 1) == 46u8
+        let next_is_ident = pos + 1 < n && is_ident_start_byte(text.byte_at(pos + 1))
+        if !is_dotdot && !next_is_ident {
+            pos += 1
+            pos = scan_digits(text, pos, false)
+            pos = scan_float_exponent(text, pos)
+            pos = scan_suffix(text, pos)
+            return Token { kind: "FLOAT_NUMBER", start: start, end: pos }
+        }
+    }
+
+    if pos < n && (text.byte_at(pos) == 101u8 || text.byte_at(pos) == 69u8) {
+        pos = scan_float_exponent(text, pos)
+        pos = scan_suffix(text, pos)
+        return Token { kind: "FLOAT_NUMBER", start: start, end: pos }
+    }
+
+    pos = scan_suffix(text, pos)
+    return Token { kind: "INT_NUMBER", start: start, end: pos }
+}
+
+func scan_index(text: String, start: usize) -> Token? {
+    let n = text.len()
+    var pos = start + 1
+    if pos >= n {
+        return nil
+    }
+    var is_first = true
+    while pos < n {
+        let b = text.byte_at(pos)
+        if b == 48u8 {
+            pos += 1
+            if is_first {
+                break
+            }
+        } else if b >= 49u8 && b <= 57u8 {
+            pos += 1
+        } else {
+            if is_first {
+                return nil
+            } else {
+                break
+            }
+        }
+        is_first = false
+    }
+    return Token { kind: "INDEX", start: start, end: pos }
+}
+
+func next_token(text: String, start: usize) -> Token {
+    let n = text.len()
+    let b0 = text.byte_at(start)
+
+    // Whitespace
+    if b0 < 0x80u8 {
+        if b0 == 32u8 || (b0 >= 9u8 && b0 <= 13u8) {
+            let end = scan_whitespace(text, start + 1)
+            return Token { kind: "WHITESPACE", start: start, end: end }
+        }
+    } else if is_whitespace_cp(decode_cp(text, start)) {
+        let end = scan_whitespace(text, start + utf8_len(b0))
+        return Token { kind: "WHITESPACE", start: start, end: end }
+    }
+
+    // Comments
+    if b0 == 47u8 && start + 1 < n {
+        let b1 = text.byte_at(start + 1)
+        if b1 == 47u8 {
+            let end = scan_line_comment(text, start + 2)
+            return Token { kind: "COMMENT", start: start, end: end }
+        }
+        if b1 == 42u8 {
+            let end = scan_block_comment(text, start + 2)
+            return Token { kind: "COMMENT", start: start, end: end }
+        }
+    }
+
+    // Identifiers, keywords, `_`, `f"..."`
+    if is_ident_start_byte(b0) {
+        if b0 == 95u8 {
+            if start + 1 >= n || !is_ident_continue_byte(text.byte_at(start + 1)) {
+                return Token { kind: "UNDERSCORE", start: start, end: start + 1 }
+            }
+        }
+        if b0 == 102u8 && start + 1 < n && text.byte_at(start + 1) == 34u8 {
+            let end = scan_string(text, start + 2, 34u8)
+            return Token { kind: "STRING", start: start, end: end }
+        }
+        var pos = start + 1
+        while pos < n && is_ident_continue_byte(text.byte_at(pos)) {
+            pos += 1
+        }
+        let kind = keyword_or_ident(text, start, pos)
+        return Token { kind: kind, start: start, end: pos }
+    }
+
+    // Numbers
+    if is_dec_digit(b0) {
+        return scan_number(text, start)
+    }
+
+    // Tuple index (`.0`, `.12`)
+    if b0 == 46u8 {
+        if let idx = scan_index(text, start) {
+            return idx
+        }
+    }
+
+    // Single-character punctuation/operators
+    if let sym = symbol_kind(b0) {
+        return Token { kind: sym, start: start, end: start + 1 }
+    }
+
+    // Strings and character literals
+    if b0 == 34u8 || b0 == 39u8 {
+        let end = scan_string(text, start + 1, b0)
+        return Token { kind: "STRING", start: start, end: end }
+    }
+
+    return Token { kind: "ERROR", start: start, end: start + utf8_len(b0) }
+}
+
+public func tokenize(text: String) -> [Token] {
+    let tokens: [Token] = []
+    let n = text.len()
+    var pos: usize = 0
+    var prev_single_dot = false
+    while pos < n {
+        if prev_single_dot && text.byte_at(pos) == 46u8 {
+            tokens.push(Token { kind: "DOT", start: pos, end: pos + 1 })
+            pos += 1
+            prev_single_dot = true
+        } else {
+            let tok = next_token(text, pos)
+            prev_single_dot = tok.kind == "DOT" && (tok.end - tok.start) == 1
+            tokens.push(tok)
+            pos = tok.end
+        }
+    }
+    return tokens
+}

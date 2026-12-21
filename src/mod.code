@@ -1,0 +1,146 @@
+import std.sys.arg.{argc, argv}
+import std.sys.terminate.{exit, write_stderr}
+import std.fs.fs.{fs_read, fs_size, fs_close, FS_READ}
+import root.lexer.{tokenize}
+import root.token.{Token}
+
+extern "C" {
+    func codira_fs_open(path_addr: usize, path_len: usize, flags: u32) -> i64;
+    func codira_write_stderr(buf: usize, count: usize);
+}
+
+extern "codira-intrinsic" {
+    func stack_alloc(size: usize, align: usize) -> usize;
+    func load_u8(addr: usize) -> u8;
+    func string_data(s: String) -> usize;
+}
+
+func stderr_string(s: String) {
+    if s.len() > 0 {
+        codira_write_stderr(string_data(s), s.len())
+    }
+}
+
+func read_file_bytes(path: String) -> [u8]? {
+    if path.len() == 0 {
+        return nil
+    }
+    let fd = codira_fs_open(string_data(path), path.len(), FS_READ())
+    if fd < 0 {
+        return nil
+    }
+    let size = fs_size(fd)
+    if size < 0 {
+        fs_close(fd)
+        return nil
+    }
+    let n = size as usize
+    let bytes = array_filled(0u8, n)
+    let chunk: usize = 4096
+    let buf = stack_alloc(chunk, 8)
+    var done: usize = 0
+    while done < n {
+        let want = if n - done < chunk { n - done } else { chunk }
+        let got_i = fs_read(fd, buf, want)
+        if got_i <= 0 {
+            break
+        }
+        let got = got_i as usize
+        var i: usize = 0
+        while i < got {
+            bytes[done + i] = load_u8(buf + i)
+            i += 1
+        }
+        done += got
+    }
+    fs_close(fd)
+    if done < n {
+        let sub: [u8] = bytes[0..done]
+        return sub
+    }
+    return bytes
+}
+
+func push_hex_byte(out: [u8], b: u8) {
+    let hi = (b >> 4) & 0x0Fu8
+    let lo = b & 0x0Fu8
+    out.push(if hi < 10u8 { 48u8 + hi } else { 87u8 + hi })
+    out.push(if lo < 10u8 { 48u8 + lo } else { 87u8 + lo })
+}
+
+func push_escaped(out: [u8], text: String, start: usize, end: usize) {
+    out.push(34u8)
+    var i = start
+    while i < end {
+        let b = text.byte_at(i)
+        if b == 92u8 {
+            out.push_str("\\\\")
+        } else if b == 34u8 {
+            out.push_str("\\\"")
+        } else if b == 10u8 {
+            out.push_str("\\n")
+        } else if b == 13u8 {
+            out.push_str("\\r")
+        } else if b == 9u8 {
+            out.push_str("\\t")
+        } else if b == 0u8 {
+            out.push_str("\\0")
+        } else if b < 0x20u8 || b == 0x7Fu8 {
+            out.push_str("\\x")
+            push_hex_byte(out, b)
+        } else {
+            out.push(b)
+        }
+        i += 1
+    }
+    out.push(34u8)
+}
+
+func flush_buf(out: [u8]) {
+    if out.len() == 0 {
+        return
+    }
+    if let s = string_take_utf8(out) {
+        print(s)
+    }
+}
+
+public func main() {
+    if argc() != 2 {
+        write_stderr("usage: codira-lex <file.code>\n")
+        exit(2)
+    }
+    let path = argv(1)!
+    let bytes = read_file_bytes(path)
+    if bytes == nil {
+        stderr_string(f"error reading {path}\n")
+        exit(1)
+    }
+    let text_opt = string_from_utf8(bytes!)
+    if text_opt == nil {
+        stderr_string(f"error: {path} is not valid UTF-8\n")
+        exit(1)
+    }
+    let text = text_opt!
+    let tokens = tokenize(text)
+    let out: [u8] = []
+    out.reserve(8192)
+    var i: usize = 0
+    let count = tokens.len()
+    while i < count {
+        let tok = tokens[i]
+        out.push_str(tok.kind)
+        out.push(32u8)
+        out.push_int(tok.start as u64)
+        out.push_str("..")
+        out.push_int(tok.end as u64)
+        out.push(32u8)
+        push_escaped(out, text, tok.start, tok.end)
+        out.push(10u8)
+        if out.len() >= 32768 {
+            flush_buf(out)
+        }
+        i += 1
+    }
+    flush_buf(out)
+}
