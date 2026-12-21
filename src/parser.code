@@ -1,7 +1,5 @@
 import root.token.{Token}
-import root.grammar_paths.{parse_name}
-import root.grammar_patterns.{parse_literal_node}
-import root.grammar_types.{parse_ascription}
+import root.grammar_decl.{parse_mod_contents}
 
 public struct Event {
     public tag: u8,
@@ -16,6 +14,7 @@ public struct ParseError {
 }
 
 public class Parser {
+    public text: String,
     public tokens: [Token],
     public non_trivia: [usize],
     public pos: usize,
@@ -27,7 +26,7 @@ public func is_trivia(kind: str) -> bool {
     kind == "WHITESPACE" || kind == "COMMENT"
 }
 
-public func new_parser(tokens: [Token]) -> Parser {
+public func new_parser(text: String, tokens: [Token]) -> Parser {
     let nt: [usize] = []
     var i: usize = 0
     let n = tokens.len()
@@ -38,12 +37,55 @@ public func new_parser(tokens: [Token]) -> Parser {
         i += 1
     }
     Parser {
+        text: text,
         tokens: tokens,
         non_trivia: nt,
         pos: 0,
         events: [],
         errors: [],
     }
+}
+
+public func p_has_newline_before(p: Parser) -> bool {
+    if p.pos == 0 || p.pos >= p.non_trivia.len() {
+        return false
+    }
+    let prev_ti = p.non_trivia[p.pos - 1]
+    let cur_ti = p.non_trivia[p.pos]
+    var i = prev_ti + 1
+    while i < cur_ti {
+        let tok = p.tokens[i]
+        if tok.kind == "WHITESPACE" {
+            var j = tok.start
+            while j < tok.end {
+                if p.text.byte_at(j) == 10u8 {
+                    return true
+                }
+                j += 1
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+public func p_at_contextual_kw(p: Parser, kw: str) -> bool {
+    if !p_at(p, "IDENT") {
+        return false
+    }
+    let tok = p.tokens[p.non_trivia[p.pos]]
+    let n = tok.end - tok.start
+    if n != kw.len() {
+        return false
+    }
+    var i: usize = 0
+    while i < n {
+        if p.text.byte_at(tok.start + i) != kw.byte_at(i) {
+            return false
+        }
+        i += 1
+    }
+    true
 }
 
 public func p_nth(p: Parser, n: usize) -> str {
@@ -189,36 +231,11 @@ public func p_expect(p: Parser, kind: str) -> bool {
     false
 }
 
-// ---- Minimal bootstrap grammar (will be expanded in grammar_*.code) ----
-
-func parse_const_def(p: Parser) {
+public func parse_source_file(text: String, tokens: [Token]) -> Parser {
+    let p = new_parser(text, tokens)
     let m = p_start(p)
-    p_bump(p)
-    parse_name(p)
-    if p_at(p, "COLON") {
-        parse_ascription(p)
-    } else if p_at(p, "EQ") {
-        p_error(p, "a module-level binding must declare its type")
-    }
-    if p_eat(p, "EQ") {
-        if !p_at_eof(p) {
-            parse_literal_node(p)
-        }
-    }
-    let _ = p_complete(p, m, "CONST_DEF")
-}
-
-public func parse_source_file(tokens: [Token]) -> Parser {
-    let p = new_parser(tokens)
-    let m = p_start(p)
-    while !p_at_eof(p) {
-        if p_at(p, "LET_KW") || p_at(p, "CONST_KW") {
-            parse_const_def(p)
-        } else {
-            p_bump(p)
-        }
-    }
-    p_complete(p, m, "SOURCE_FILE")
+    parse_mod_contents(p)
+    let _ = p_complete(p, m, "SOURCE_FILE")
     p
 }
 

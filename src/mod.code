@@ -131,7 +131,7 @@ public func main() {
     let text = text_opt!
     let tokens = tokenize(text)
     if parse_mode {
-        let p = parse_source_file(tokens)
+        let p = parse_source_file(text, tokens)
         print(dump_parse_tree(text, p))
         return
     }

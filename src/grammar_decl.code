@@ -1,0 +1,290 @@
+import root.parser.{
+    Parser, p_current, p_nth, p_at, p_at_eof, p_start, p_complete, p_abandon,
+    p_bump, p_eat, p_expect, p_error, p_error_and_bump
+}
+import root.grammar_paths.{
+    parse_name, parse_name_ref, parse_opt_visibility, parse_use_path, parse_type_path
+}
+import root.grammar_patterns.{parse_pattern}
+import root.grammar_types.{parse_type, parse_ascription, parse_ret_type}
+import root.grammar_expr.{parse_expr, parse_block_expr}
+
+func parse_opt_attributes(p: Parser) {
+    if !p_at(p, "AT") {
+        return
+    }
+    let m = p_start(p)
+    while p_at(p, "AT") {
+        let am = p_start(p)
+        p_bump(p)
+        parse_name_ref(p)
+        if p_at(p, "L_PAREN") {
+            p_bump(p)
+            while !p_at(p, "R_PAREN") && !p_at_eof(p) {
+                parse_expr(p)
+                if !p_at(p, "R_PAREN") && !p_eat(p, "COMMA") {
+                    break
+                }
+            }
+            let _ = p_expect(p, "R_PAREN")
+        }
+        let _ = p_complete(p, am, "ATTRIBUTE")
+    }
+    let _ = p_complete(p, m, "ATTRIBUTE_LIST")
+}
+
+func parse_opt_generic_param_list(p: Parser) {
+    if !p_at(p, "L_BRACK") {
+        return
+    }
+    let m = p_start(p)
+    p_bump(p)
+    while !p_at(p, "R_BRACK") && !p_at_eof(p) {
+        let pm = p_start(p)
+        parse_name(p)
+        if p_eat(p, "COLON") {
+            parse_type(p)
+        }
+        let _ = p_complete(p, pm, "GENERIC_PARAM")
+        if !p_at(p, "R_BRACK") && !p_eat(p, "COMMA") {
+            break
+        }
+    }
+    let _ = p_expect(p, "R_BRACK")
+    let _ = p_complete(p, m, "GENERIC_PARAM_LIST")
+}
+
+func parse_param_list(p: Parser) {
+    let m = p_start(p)
+    let _ = p_expect(p, "L_PAREN")
+    while !p_at(p, "R_PAREN") && !p_at_eof(p) {
+        if p_at(p, "SELF_KW") {
+            let sm = p_start(p)
+            p_bump(p)
+            let _ = p_complete(p, sm, "SELF_PARAM")
+        } else {
+            let pm = p_start(p)
+            parse_pattern(p)
+            if p_at(p, "COLON") {
+                parse_ascription(p)
+            }
+            let _ = p_complete(p, pm, "PARAM")
+        }
+        if !p_at(p, "R_PAREN") && !p_eat(p, "COMMA") {
+            break
+        }
+    }
+    let _ = p_expect(p, "R_PAREN")
+    let _ = p_complete(p, m, "PARAM_LIST")
+}
+
+func parse_use_tree(p: Parser) {
+    let m = p_start(p)
+    if p_at(p, "STAR") {
+        p_bump(p)
+    } else if p_at(p, "L_CURLY") {
+        parse_use_tree_list(p)
+    } else {
+        parse_use_path(p)
+        if p_at(p, "DOT") {
+            p_bump(p)
+            if p_at(p, "STAR") {
+                p_bump(p)
+            } else if p_at(p, "L_CURLY") {
+                parse_use_tree_list(p)
+            }
+        }
+        if p_at(p, "AS_KW") {
+            let rm = p_start(p)
+            p_bump(p)
+            parse_name(p)
+            let _ = p_complete(p, rm, "RENAME")
+        }
+    }
+    let _ = p_complete(p, m, "USE_TREE")
+}
+
+func parse_use_tree_list(p: Parser) {
+    let m = p_start(p)
+    p_bump(p)
+    while !p_at(p, "R_CURLY") && !p_at_eof(p) {
+        parse_use_tree(p)
+        if !p_at(p, "R_CURLY") && !p_eat(p, "COMMA") {
+            break
+        }
+    }
+    let _ = p_expect(p, "R_CURLY")
+    let _ = p_complete(p, m, "USE_TREE_LIST")
+}
+
+func parse_func_def(p: Parser, m: usize) {
+    p_bump(p)
+    parse_name(p)
+    parse_opt_generic_param_list(p)
+    parse_param_list(p)
+    parse_ret_type(p)
+    if p_at(p, "L_CURLY") {
+        let _ = parse_block_expr(p)
+    } else {
+        let _ = p_eat(p, "SEMI")
+    }
+    let _ = p_complete(p, m, "FUNCTION_DEF")
+}
+
+func parse_struct_def(p: Parser, m: usize) {
+    p_bump(p)
+    parse_name(p)
+    parse_opt_generic_param_list(p)
+    if p_at(p, "L_CURLY") {
+        let lm = p_start(p)
+        p_bump(p)
+        while !p_at(p, "R_CURLY") && !p_at_eof(p) {
+            let before = p.pos
+            let fm = p_start(p)
+            let _ = parse_opt_visibility(p)
+            parse_name(p)
+            parse_ascription(p)
+            let _ = p_complete(p, fm, "RECORD_FIELD_DEF")
+            let _ = p_eat(p, "COMMA")
+            if p.pos == before {
+                p_error_and_bump(p, "unexpected token in struct")
+            }
+        }
+        let _ = p_expect(p, "R_CURLY")
+        let _ = p_complete(p, lm, "RECORD_FIELD_DEF_LIST")
+    } else {
+        let _ = p_eat(p, "SEMI")
+    }
+    let _ = p_complete(p, m, "STRUCT_DEF")
+}
+
+func parse_enum_def(p: Parser, m: usize) {
+    p_bump(p)
+    parse_name(p)
+    parse_opt_generic_param_list(p)
+    if p_at(p, "L_CURLY") {
+        let lm = p_start(p)
+        p_bump(p)
+        while !p_at(p, "R_CURLY") && !p_at_eof(p) {
+            let before = p.pos
+            let vm = p_start(p)
+            parse_name(p)
+            if p_at(p, "L_PAREN") {
+                let tm = p_start(p)
+                p_bump(p)
+                while !p_at(p, "R_PAREN") && !p_at_eof(p) {
+                    let fb = p.pos
+                    let fm = p_start(p)
+                    parse_type(p)
+                    let _ = p_complete(p, fm, "TUPLE_FIELD_DEF")
+                    if !p_at(p, "R_PAREN") && !p_eat(p, "COMMA") {
+                        break
+                    }
+                    if p.pos == fb {
+                        p_error_and_bump(p, "unexpected token")
+                    }
+                }
+                let _ = p_expect(p, "R_PAREN")
+                let _ = p_complete(p, tm, "TUPLE_FIELD_DEF_LIST")
+            }
+            let _ = p_complete(p, vm, "ENUM_VARIANT")
+            let _ = p_eat(p, "COMMA")
+            if p.pos == before {
+                p_error_and_bump(p, "unexpected token in enum")
+            }
+        }
+        let _ = p_expect(p, "R_CURLY")
+        let _ = p_complete(p, lm, "ENUM_VARIANT_LIST")
+    }
+    let _ = p_complete(p, m, "ENUM_DEF")
+}
+
+func parse_type_alias_def(p: Parser, m: usize) {
+    p_bump(p)
+    parse_name(p)
+    parse_opt_generic_param_list(p)
+    if p_eat(p, "EQ") {
+        parse_type(p)
+    }
+    let _ = p_eat(p, "SEMI")
+    let _ = p_complete(p, m, "TYPE_ALIAS_DEF")
+}
+
+func parse_const_def(p: Parser, m: usize) {
+    p_bump(p)
+    parse_name(p)
+    if p_at(p, "COLON") {
+        parse_ascription(p)
+    } else if p_at(p, "EQ") {
+        p_error(p, "a module-level binding must declare its type")
+    }
+    if p_eat(p, "EQ") {
+        parse_expr(p)
+    }
+    let _ = p_eat(p, "SEMI")
+    let _ = p_complete(p, m, "CONST_DEF")
+}
+
+func parse_extern_block(p: Parser, m: usize) {
+    p_bump(p)
+    if p_at(p, "STRING") {
+        p_bump(p)
+    }
+    let lm = p_start(p)
+    let _ = p_expect(p, "L_CURLY")
+    while !p_at(p, "R_CURLY") && !p_at_eof(p) {
+        let im = p_start(p)
+        parse_opt_attributes(p)
+        let _ = parse_opt_visibility(p)
+        if p_at(p, "FUNC_KW") {
+            parse_func_def(p, im)
+        } else {
+            p_abandon(p, im)
+            p_error_and_bump(p, "expected extern item")
+        }
+    }
+    let _ = p_expect(p, "R_CURLY")
+    let _ = p_complete(p, lm, "EXTERN_ITEM_LIST")
+    let _ = p_complete(p, m, "EXTERN_BLOCK")
+}
+
+func parse_item(p: Parser) {
+    let m = p_start(p)
+    parse_opt_attributes(p)
+    let _ = parse_opt_visibility(p)
+    let k = p_current(p)
+    if k == "IMPORT_KW" {
+        p_bump(p)
+        parse_use_tree(p)
+        let _ = p_eat(p, "SEMI")
+        let _ = p_complete(p, m, "USE")
+    } else if k == "FUNC_KW" {
+        parse_func_def(p, m)
+    } else if k == "STRUCT_KW" || k == "CLASS_KW" {
+        parse_struct_def(p, m)
+    } else if k == "ENUM_KW" {
+        parse_enum_def(p, m)
+    } else if k == "TYPE_KW" {
+        parse_type_alias_def(p, m)
+    } else if k == "LET_KW" || k == "CONST_KW" {
+        parse_const_def(p, m)
+    } else if k == "EXTERN_KW" {
+        if p_nth(p, 1) == "FUNC_KW" {
+            let em = p_start(p)
+            p_bump(p)
+            let _ = p_complete(p, em, "EXTERN")
+            parse_func_def(p, m)
+        } else {
+            parse_extern_block(p, m)
+        }
+    } else {
+        p_abandon(p, m)
+        p_error_and_bump(p, "expected item")
+    }
+}
+
+public func parse_mod_contents(p: Parser) {
+    while !p_at_eof(p) {
+        parse_item(p)
+    }
+}

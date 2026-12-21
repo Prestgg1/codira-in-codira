@@ -1,0 +1,383 @@
+import root.parser.{
+    Parser, p_current, p_nth, p_at, p_at_eof, p_start, p_complete, p_precede,
+    p_bump, p_eat, p_expect, p_error, p_has_newline_before
+}
+import root.grammar_paths.{is_path_start, parse_expr_path, parse_name_ref}
+import root.grammar_patterns.{is_literal_first, parse_literal_node, parse_pattern}
+import root.grammar_types.{parse_type, parse_ascription}
+
+func bin_op_bp(k: str) -> u8 {
+    if k == "EQ" || k == "PLUSEQ" || k == "MINUSEQ" || k == "STAREQ"
+        || k == "SLASHEQ" || k == "PERCENTEQ" || k == "AMPEQ" || k == "PIPEEQ"
+        || k == "CARETEQ" || k == "SHLEQ" || k == "SHREQ" {
+        return 1u8
+    }
+    if k == "DOTDOT" || k == "DOTDOTEQ" {
+        return 2u8
+    }
+    if k == "PIPEPIPE" {
+        return 3u8
+    }
+    if k == "AMPAMP" {
+        return 4u8
+    }
+    if k == "EQ2" || k == "NEQ" || k == "L_ANGLE" || k == "LTEQ"
+        || k == "R_ANGLE" || k == "GTEQ" {
+        return 5u8
+    }
+    if k == "PIPE" {
+        return 6u8
+    }
+    if k == "CARET" {
+        return 7u8
+    }
+    if k == "AMP" {
+        return 8u8
+    }
+    if k == "SHL" || k == "SHR" {
+        return 9u8
+    }
+    if k == "PLUS" || k == "MINUS" {
+        return 10u8
+    }
+    if k == "STAR" || k == "SLASH" || k == "PERCENT" {
+        return 11u8
+    }
+    if k == "AS_KW" {
+        return 12u8
+    }
+    0u8
+}
+
+func is_right_assoc(bp: u8) -> bool {
+    bp == 1u8
+}
+
+func parse_arg_list(p: Parser) {
+    let m = p_start(p)
+    p_bump(p)
+    while !p_at(p, "R_PAREN") && !p_at_eof(p) {
+        parse_expr(p)
+        if !p_at(p, "R_PAREN") && !p_eat(p, "COMMA") {
+            break
+        }
+    }
+    let _ = p_expect(p, "R_PAREN")
+    let _ = p_complete(p, m, "ARG_LIST")
+}
+
+func parse_array_expr(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    while !p_at(p, "R_BRACK") && !p_at_eof(p) {
+        parse_expr(p)
+        if !p_at(p, "R_BRACK") && !p_eat(p, "COMMA") {
+            break
+        }
+    }
+    let _ = p_expect(p, "R_BRACK")
+    p_complete(p, m, "ARRAY_EXPR")
+}
+
+func parse_paren_or_tuple_expr(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    var saw_comma = false
+    var count: usize = 0
+    while !p_at(p, "R_PAREN") && !p_at_eof(p) {
+        parse_expr(p)
+        count += 1
+        if p_at(p, "COMMA") {
+            p_bump(p)
+            saw_comma = true
+        } else {
+            break
+        }
+    }
+    let _ = p_expect(p, "R_PAREN")
+    if count == 1 && !saw_comma {
+        return p_complete(p, m, "PAREN_EXPR")
+    }
+    p_complete(p, m, "TUPLE_EXPR")
+}
+
+func parse_condition(p: Parser) {
+    let m = p_start(p)
+    if p_at(p, "LET_KW") {
+        p_bump(p)
+        parse_pattern(p)
+        let _ = p_expect(p, "EQ")
+        parse_expr_no_struct(p)
+    } else {
+        parse_expr_no_struct(p)
+    }
+    let _ = p_complete(p, m, "CONDITION")
+}
+
+func parse_if_expr(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    parse_condition(p)
+    let _ = parse_block_expr(p)
+    if p_eat(p, "ELSE_KW") {
+        if p_at(p, "IF_KW") {
+            let _ = parse_if_expr(p)
+        } else {
+            let _ = parse_block_expr(p)
+        }
+    }
+    p_complete(p, m, "IF_EXPR")
+}
+
+func parse_while_expr(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    parse_condition(p)
+    let _ = parse_block_expr(p)
+    p_complete(p, m, "WHILE_EXPR")
+}
+
+func parse_for_expr(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    parse_pattern(p)
+    let _ = p_expect(p, "IN_KW")
+    parse_expr_no_struct(p)
+    let _ = parse_block_expr(p)
+    p_complete(p, m, "FOR_EXPR")
+}
+
+func parse_loop_expr(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    let _ = parse_block_expr(p)
+    p_complete(p, m, "LOOP_EXPR")
+}
+
+func parse_match_expr(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    parse_expr_no_struct(p)
+    let list_m = p_start(p)
+    let _ = p_expect(p, "L_CURLY")
+    while !p_at(p, "R_CURLY") && !p_at_eof(p) {
+        let before = p.pos
+        let arm_m = p_start(p)
+        parse_pattern(p)
+        let _ = p_expect(p, "THIN_ARROW")
+        parse_expr(p)
+        let _ = p_eat(p, "COMMA")
+        let _ = p_complete(p, arm_m, "MATCH_ARM")
+        if p.pos == before {
+            p_bump(p)
+        }
+    }
+    let _ = p_expect(p, "R_CURLY")
+    let _ = p_complete(p, list_m, "MATCH_ARM_LIST")
+    p_complete(p, m, "MATCH_EXPR")
+}
+
+func parse_return_expr(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    if !p_at(p, "R_CURLY") && !p_at(p, "SEMI") && !p_at(p, "COMMA")
+        && !p_at(p, "R_PAREN") && !p_at(p, "R_BRACK") && !p_at_eof(p)
+        && !p_has_newline_before(p) {
+        parse_expr(p)
+    }
+    p_complete(p, m, "RETURN_EXPR")
+}
+
+func parse_break_expr(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    p_complete(p, m, "BREAK_EXPR")
+}
+
+func parse_continue_expr(p: Parser) -> usize {
+    let m = p_start(p)
+    p_bump(p)
+    p_complete(p, m, "CONTINUE_EXPR")
+}
+
+func parse_let_stmt(p: Parser) {
+    let m = p_start(p)
+    p_bump(p)
+    parse_pattern(p)
+    if p_at(p, "COLON") {
+        parse_ascription(p)
+    }
+    if p_eat(p, "EQ") {
+        parse_expr(p)
+    }
+    let _ = p_eat(p, "SEMI")
+    let _ = p_complete(p, m, "LET_STMT")
+}
+
+public func parse_block_expr(p: Parser) -> usize {
+    let m = p_start(p)
+    let _ = p_expect(p, "L_CURLY")
+    while !p_at(p, "R_CURLY") && !p_at_eof(p) {
+        if p_at(p, "LET_KW") || p_at(p, "VAR_KW") {
+            parse_let_stmt(p)
+        } else if p_at(p, "SEMI") {
+            p_bump(p)
+        } else {
+            let expr_m = parse_expr_cm(p, true)
+            if p_at(p, "R_CURLY") {
+                break
+            }
+            let stmt_m = p_precede(p, expr_m)
+            let _ = p_eat(p, "SEMI")
+            let _ = p_complete(p, stmt_m, "EXPR_STMT")
+        }
+    }
+    let _ = p_expect(p, "R_CURLY")
+    p_complete(p, m, "BLOCK_EXPR")
+}
+
+func parse_atom_expr(p: Parser, allow_struct: bool) -> usize {
+    let k = p_current(p)
+    if is_literal_first(k) {
+        let m = p_start(p)
+        p_bump(p)
+        return p_complete(p, m, "LITERAL")
+    }
+    if k == "L_CURLY" {
+        return parse_block_expr(p)
+    }
+    if k == "IF_KW" {
+        return parse_if_expr(p)
+    }
+    if k == "WHILE_KW" {
+        return parse_while_expr(p)
+    }
+    if k == "FOR_KW" {
+        return parse_for_expr(p)
+    }
+    if k == "LOOP_KW" {
+        return parse_loop_expr(p)
+    }
+    if k == "MATCH_KW" {
+        return parse_match_expr(p)
+    }
+    if k == "RETURN_KW" {
+        return parse_return_expr(p)
+    }
+    if k == "BREAK_KW" {
+        return parse_break_expr(p)
+    }
+    if k == "CONTINUE_KW" {
+        return parse_continue_expr(p)
+    }
+    if k == "L_BRACK" {
+        return parse_array_expr(p)
+    }
+    if k == "L_PAREN" {
+        return parse_paren_or_tuple_expr(p)
+    }
+    if is_path_start(p) {
+        let m = p_start(p)
+        parse_expr_path(p)
+        return p_complete(p, m, "PATH_EXPR")
+    }
+    let m = p_start(p)
+    p_error(p, "expected expression")
+    if !p_at_eof(p) {
+        p_bump(p)
+    }
+    p_complete(p, m, "ERROR")
+}
+
+func parse_postfix_expr(p: Parser, lhs_in: usize) -> usize {
+    var lhs = lhs_in
+    while true {
+        let k = p_current(p)
+        if k == "L_PAREN" && !p_has_newline_before(p) {
+            let m = p_precede(p, lhs)
+            parse_arg_list(p)
+            lhs = p_complete(p, m, "CALL_EXPR")
+        } else if k == "L_BRACK" && !p_has_newline_before(p) {
+            let m = p_precede(p, lhs)
+            p_bump(p)
+            parse_expr(p)
+            let _ = p_expect(p, "R_BRACK")
+            lhs = p_complete(p, m, "INDEX_EXPR")
+        } else if k == "DOT" {
+            let m = p_precede(p, lhs)
+            p_bump(p)
+            if p_at(p, "INT_NUMBER") {
+                let im = p_start(p)
+                p_bump(p)
+                let _ = p_complete(p, im, "INDEX")
+            } else {
+                parse_name_ref(p)
+            }
+            lhs = p_complete(p, m, "FIELD_EXPR")
+        } else if k == "QUESTION" {
+            let m = p_precede(p, lhs)
+            p_bump(p)
+            lhs = p_complete(p, m, "PROPAGATE_EXPR")
+        } else if k == "BANG" && !p_has_newline_before(p) {
+            let m = p_precede(p, lhs)
+            p_bump(p)
+            lhs = p_complete(p, m, "TRY_EXPR")
+        } else {
+            break
+        }
+    }
+    lhs
+}
+
+func parse_lhs(p: Parser, allow_struct: bool) -> usize {
+    let k = p_current(p)
+    if k == "MINUS" || k == "BANG" || k == "TILDE" || k == "AMP" {
+        let m = p_start(p)
+        p_bump(p)
+        let _ = parse_lhs(p, allow_struct)
+        return p_complete(p, m, "PREFIX_EXPR")
+    }
+    let atom = parse_atom_expr(p, allow_struct)
+    parse_postfix_expr(p, atom)
+}
+
+func parse_expr_bp(p: Parser, min_bp: u8, allow_struct: bool) -> usize {
+    var lhs = parse_lhs(p, allow_struct)
+    while true {
+        let k = p_current(p)
+        let bp = bin_op_bp(k)
+        if bp == 0u8 || bp < min_bp {
+            break
+        }
+        if k == "AS_KW" {
+            let m = p_precede(p, lhs)
+            p_bump(p)
+            parse_type(p)
+            lhs = p_complete(p, m, "CAST_EXPR")
+        } else if k == "DOTDOT" || k == "DOTDOTEQ" {
+            let m = p_precede(p, lhs)
+            p_bump(p)
+            let _ = parse_expr_bp(p, bp + 1u8, allow_struct)
+            lhs = p_complete(p, m, "RANGE_EXPR")
+        } else {
+            let m = p_precede(p, lhs)
+            p_bump(p)
+            let next_bp = if is_right_assoc(bp) { bp } else { bp + 1u8 }
+            let _ = parse_expr_bp(p, next_bp, allow_struct)
+            lhs = p_complete(p, m, "BIN_EXPR")
+        }
+    }
+    lhs
+}
+
+public func parse_expr_cm(p: Parser, allow_struct: bool) -> usize {
+    parse_expr_bp(p, 1u8, allow_struct)
+}
+
+public func parse_expr(p: Parser) {
+    let _ = parse_expr_bp(p, 1u8, true)
+}
+
+public func parse_expr_no_struct(p: Parser) {
+    let _ = parse_expr_bp(p, 1u8, false)
+}
