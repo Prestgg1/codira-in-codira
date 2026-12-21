@@ -316,10 +316,23 @@ func push_indent(out: [u8], depth: usize) {
     }
 }
 
+func ws_has_blank_line(text: String, start: usize, end: usize) -> bool {
+    var i = start
+    while i + 1 < end {
+        if text.byte_at(i) == 10u8 && text.byte_at(i + 1) == 10u8 {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
 func push_escaped_str(out: [u8], text: String, start: usize, end: usize) {
     out.push(34u8)
+    let truncated = (end - start) >= 25
+    let limit = if truncated { start + 21 } else { end }
     var i = start
-    while i < end {
+    while i < limit {
         let b = text.byte_at(i)
         if b == 92u8 {
             out.push_str("\\\\")
@@ -337,6 +350,9 @@ func push_escaped_str(out: [u8], text: String, start: usize, end: usize) {
             out.push(b)
         }
         i += 1
+    }
+    if truncated {
+        out.push_str(" ...")
     }
     out.push(34u8)
 }
@@ -369,9 +385,31 @@ public func dump_parse_tree(text: String, p: Parser) -> String {
                 }
                 cur = cur + fp
             }
-            // Before opening a non-root node, attach leading trivia to the current parent
+            // Before opening a non-root node, attach leading trivia to the current parent,
+            // except for FUNCTION_DEF which attaches preceding comments and non-blank-line whitespace.
             if open_stack.len() > 0 {
-                while tok_cursor < total_toks && is_trivia(p.tokens[tok_cursor].kind) {
+                let first_kind = p.events[chain[chain.len() - 1]].kind
+                var n_triv: usize = 0
+                while tok_cursor + n_triv < total_toks && is_trivia(p.tokens[tok_cursor + n_triv].kind) {
+                    n_triv += 1
+                }
+                var n_attach: usize = 0
+                if first_kind == "FUNCTION_DEF" {
+                    var k = n_triv
+                    while k > 0 {
+                        k -= 1
+                        let t = p.tokens[tok_cursor + k]
+                        if t.kind == "COMMENT" {
+                            n_attach += 1
+                        } else if !ws_has_blank_line(text, t.start, t.end) {
+                            n_attach += 1
+                        } else {
+                            break
+                        }
+                    }
+                }
+                var leave = n_triv - n_attach
+                while leave > 0 {
                     let t = p.tokens[tok_cursor]
                     items.push(TreeItem {
                         is_node: false,
@@ -382,6 +420,7 @@ public func dump_parse_tree(text: String, p: Parser) -> String {
                         tok_idx: tok_cursor,
                     })
                     tok_cursor += 1
+                    leave -= 1
                 }
             }
             var ci = chain.len()

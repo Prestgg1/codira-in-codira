@@ -38,8 +38,8 @@ func current_bin_op(p: Parser) -> OpInfo {
         if k0 == "PIPE" && k1 == "EQ" { return OpInfo { bp: 1u8, len: 2, kind: "PIPEEQ" } }
         if k0 == "CARET" && k1 == "EQ" { return OpInfo { bp: 1u8, len: 2, kind: "CARETEQ" } }
         if k0 == "DOT" && k1 == "DOT" { return OpInfo { bp: 2u8, len: 2, kind: "DOTDOT" } }
-        if k0 == "PIPE" && k1 == "PIPE" { return OpInfo { bp: 3u8, len: 2, kind: "PIPE2" } }
-        if k0 == "AMP" && k1 == "AMP" { return OpInfo { bp: 4u8, len: 2, kind: "AMP2" } }
+        if k0 == "PIPE" && k1 == "PIPE" { return OpInfo { bp: 3u8, len: 2, kind: "PIPEPIPE" } }
+        if k0 == "AMP" && k1 == "AMP" { return OpInfo { bp: 4u8, len: 2, kind: "AMPAMP" } }
         if k0 == "EQ" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "EQ2" } }
         if k0 == "BANG" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "NEQ" } }
         if k0 == "LT" && k1 == "EQ" { return OpInfo { bp: 5u8, len: 2, kind: "LTEQ" } }

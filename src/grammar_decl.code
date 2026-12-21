@@ -1,6 +1,6 @@
 import root.parser.{
     Parser, p_current, p_nth, p_at, p_at_eof, p_start, p_complete, p_abandon,
-    p_bump, p_eat, p_expect, p_error, p_error_and_bump
+    p_bump, p_eat, p_expect, p_error, p_error_and_bump, p_at_contextual_kw
 }
 import root.grammar_paths.{
     parse_name, parse_name_ref, parse_opt_visibility, parse_use_path, parse_type_path
@@ -117,18 +117,128 @@ func parse_use_tree_list(p: Parser) {
     let _ = p_complete(p, m, "USE_TREE_LIST")
 }
 
+func parse_opt_contracts(p: Parser) {
+    while true {
+        if p_at(p, "REQUIRES_KW") || p_at_contextual_kw(p, "requires") {
+            let cm = p_start(p)
+            p_bump(p)
+            parse_expr(p)
+            let _ = p_complete(p, cm, "REQUIRES_CLAUSE")
+        } else if p_at(p, "ENSURES_KW") || p_at_contextual_kw(p, "ensures") {
+            let cm = p_start(p)
+            p_bump(p)
+            parse_expr(p)
+            let _ = p_complete(p, cm, "ENSURES_CLAUSE")
+        } else if p_at(p, "DECREASES_KW") || p_at_contextual_kw(p, "decreases") {
+            let cm = p_start(p)
+            p_bump(p)
+            parse_expr(p)
+            let _ = p_complete(p, cm, "DECREASES_CLAUSE")
+        } else if p_at(p, "MODIFIES_KW") || p_at_contextual_kw(p, "modifies") {
+            let cm = p_start(p)
+            p_bump(p)
+            parse_expr(p)
+            let _ = p_complete(p, cm, "MODIFIES_CLAUSE")
+        } else {
+            break
+        }
+    }
+}
+
+func parse_opt_where_clause(p: Parser) {
+    if !p_at(p, "WHERE_KW") {
+        return
+    }
+    let wm = p_start(p)
+    p_bump(p)
+    while !p_at(p, "L_CURLY") && !p_at(p, "SEMI") && !p_at_eof(p) {
+        let before = p.pos
+        let pm = p_start(p)
+        parse_type(p)
+        if p_eat(p, "COLON") {
+            parse_type(p)
+            while p_eat(p, "PLUS") {
+                parse_type(p)
+            }
+        }
+        let _ = p_complete(p, pm, "WHERE_PRED")
+        if !p_eat(p, "COMMA") {
+            break
+        }
+        if p.pos == before {
+            break
+        }
+    }
+    let _ = p_complete(p, wm, "WHERE_CLAUSE")
+}
+
 func parse_func_def(p: Parser, m: usize) {
     p_bump(p)
     parse_name(p)
     parse_opt_generic_param_list(p)
     parse_param_list(p)
     parse_ret_type(p)
+    parse_opt_where_clause(p)
+    parse_opt_contracts(p)
     if p_at(p, "L_CURLY") {
         let _ = parse_block_expr(p)
     } else {
         let _ = p_eat(p, "SEMI")
     }
     let _ = p_complete(p, m, "FUNCTION_DEF")
+}
+
+func parse_trait_def(p: Parser, m: usize) {
+    p_bump(p)
+    parse_name(p)
+    parse_opt_generic_param_list(p)
+    if p_eat(p, "COLON") {
+        let im = p_start(p)
+        parse_type(p)
+        while p_eat(p, "PLUS") {
+            parse_type(p)
+        }
+        let _ = p_complete(p, im, "INHERITANCE_LIST")
+    }
+    parse_opt_where_clause(p)
+    if p_at(p, "L_CURLY") {
+        let lm = p_start(p)
+        p_bump(p)
+        while !p_at(p, "R_CURLY") && !p_at_eof(p) {
+            let before = p.pos
+            parse_item(p)
+            if p.pos == before {
+                p_error_and_bump(p, "unexpected token in trait")
+            }
+        }
+        let _ = p_expect(p, "R_CURLY")
+        let _ = p_complete(p, lm, "EXTEND_ITEM_LIST")
+    }
+    let _ = p_complete(p, m, "TRAIT_DEF")
+}
+
+func parse_extend_def(p: Parser, m: usize) {
+    p_bump(p)
+    parse_opt_generic_param_list(p)
+    parse_type(p)
+    if p_eat(p, "COLON") {
+        parse_type(p)
+    }
+    parse_opt_where_clause(p)
+    if p_at(p, "L_CURLY") {
+        let lm = p_start(p)
+        p_bump(p)
+        while !p_at(p, "R_CURLY") && !p_at_eof(p) {
+            let before = p.pos
+            parse_item(p)
+            if p.pos == before {
+                p_error_and_bump(p, "unexpected token in extend")
+            }
+        }
+        let _ = p_expect(p, "R_CURLY")
+        let _ = p_complete(p, lm, "EXTEND_ITEM_LIST")
+    }
+    let _ = p_complete(p, m, "EXTEND")
 }
 
 func parse_struct_def(p: Parser, m: usize) {
@@ -268,6 +378,10 @@ func parse_item(p: Parser) {
         parse_type_alias_def(p, m)
     } else if k == "LET_KW" || k == "CONST_KW" {
         parse_const_def(p, m)
+    } else if k == "TRAIT_KW" {
+        parse_trait_def(p, m)
+    } else if k == "EXTEND_KW" {
+        parse_extend_def(p, m)
     } else if k == "EXTERN_KW" {
         if p_nth(p, 1) == "FUNC_KW" {
             let em = p_start(p)
