@@ -1,0 +1,411 @@
+import root.token.{Token}
+
+public struct Event {
+    public tag: u8,
+    public kind: str,
+    public forward_parent: usize,
+    public tok_idx: usize,
+}
+
+public struct ParseError {
+    public offset: usize,
+    public msg: str,
+}
+
+public class Parser {
+    public tokens: [Token],
+    public non_trivia: [usize],
+    public pos: usize,
+    public events: [Event],
+    public errors: [ParseError],
+}
+
+public func is_trivia(kind: str) -> bool {
+    kind == "WHITESPACE" || kind == "COMMENT"
+}
+
+public func new_parser(tokens: [Token]) -> Parser {
+    let nt: [usize] = []
+    var i: usize = 0
+    let n = tokens.len()
+    while i < n {
+        if !is_trivia(tokens[i].kind) {
+            nt.push(i)
+        }
+        i += 1
+    }
+    Parser {
+        tokens: tokens,
+        non_trivia: nt,
+        pos: 0,
+        events: [],
+        errors: [],
+    }
+}
+
+public func p_nth(p: Parser, n: usize) -> str {
+    let idx = p.pos + n
+    if idx >= p.non_trivia.len() {
+        return "EOF"
+    }
+    p.tokens[p.non_trivia[idx]].kind
+}
+
+public func p_current(p: Parser) -> str {
+    p_nth(p, 0)
+}
+
+public func p_at(p: Parser, kind: str) -> bool {
+    p_current(p) == kind
+}
+
+public func p_at_eof(p: Parser) -> bool {
+    p.pos >= p.non_trivia.len()
+}
+
+public func p_current_offset(p: Parser) -> usize {
+    if p.pos < p.non_trivia.len() {
+        return p.tokens[p.non_trivia[p.pos]].start
+    }
+    if p.tokens.len() > 0 {
+        return p.tokens[p.tokens.len() - 1].end
+    }
+    0
+}
+
+public func p_start(p: Parser) -> usize {
+    let idx = p.events.len()
+    p.events.push(Event {
+        tag: 4u8,
+        kind: "TOMBSTONE",
+        forward_parent: 0,
+        tok_idx: 0,
+    })
+    idx
+}
+
+public func p_complete(p: Parser, m: usize, kind: str) -> usize {
+    p.events[m] = Event {
+        tag: 0u8,
+        kind: kind,
+        forward_parent: 0,
+        tok_idx: 0,
+    }
+    p.events.push(Event {
+        tag: 1u8,
+        kind: "",
+        forward_parent: 0,
+        tok_idx: 0,
+    })
+    m
+}
+
+public func p_abandon(p: Parser, m: usize) {
+    p.events[m] = Event {
+        tag: 4u8,
+        kind: "TOMBSTONE",
+        forward_parent: 0,
+        tok_idx: 0,
+    }
+}
+
+public func p_precede(p: Parser, cm: usize) -> usize {
+    let new_m = p_start(p)
+    let old = p.events[cm]
+    p.events[cm] = Event {
+        tag: old.tag,
+        kind: old.kind,
+        forward_parent: new_m - cm,
+        tok_idx: old.tok_idx,
+    }
+    new_m
+}
+
+public func p_bump(p: Parser) {
+    if p.pos >= p.non_trivia.len() {
+        return
+    }
+    let ti = p.non_trivia[p.pos]
+    p.events.push(Event {
+        tag: 2u8,
+        kind: p.tokens[ti].kind,
+        forward_parent: 0,
+        tok_idx: ti,
+    })
+    p.pos += 1
+}
+
+public func p_eat(p: Parser, kind: str) -> bool {
+    if p_at(p, kind) {
+        p_bump(p)
+        return true
+    }
+    false
+}
+
+public func p_error(p: Parser, msg: str) {
+    let off = if p.pos > 0 {
+        p.tokens[p.non_trivia[p.pos - 1]].end
+    } else {
+        0
+    }
+    p.errors.push(ParseError {
+        offset: off,
+        msg: msg,
+    })
+}
+
+public func p_expect(p: Parser, kind: str) -> bool {
+    if p_eat(p, kind) {
+        return true
+    }
+    p_error(p, "syntax error")
+    false
+}
+
+// ---- Minimal bootstrap grammar (will be expanded in grammar_*.code) ----
+
+func parse_name(p: Parser) {
+    let m = p_start(p)
+    p_expect(p, "IDENT")
+    let _ = p_complete(p, m, "NAME")
+}
+
+func parse_literal(p: Parser) {
+    let m = p_start(p)
+    p_bump(p)
+    let _ = p_complete(p, m, "LITERAL")
+}
+
+func parse_const_def(p: Parser) {
+    let m = p_start(p)
+    p_bump(p)
+    parse_name(p)
+    if p_at(p, "EQ") {
+        p_error(p, "a module-level binding must declare its type")
+        p_bump(p)
+        if !p_at_eof(p) {
+            parse_literal(p)
+        }
+    }
+    let _ = p_complete(p, m, "CONST_DEF")
+}
+
+public func parse_source_file(tokens: [Token]) -> Parser {
+    let p = new_parser(tokens)
+    let m = p_start(p)
+    while !p_at_eof(p) {
+        if p_at(p, "LET_KW") || p_at(p, "CONST_KW") {
+            parse_const_def(p)
+        } else {
+            p_bump(p)
+        }
+    }
+    p_complete(p, m, "SOURCE_FILE")
+    p
+}
+
+// ---- Tree dumper matching codira_syntax::Parse::debug_dump() ----
+
+struct TreeItem {
+    is_node: bool,
+    kind: str,
+    start: usize,
+    end: usize,
+    depth: usize,
+    tok_idx: usize,
+}
+
+func push_indent(out: [u8], depth: usize) {
+    var i: usize = 0
+    while i < depth {
+        out.push_str("  ")
+        i += 1
+    }
+}
+
+func push_escaped_str(out: [u8], text: String, start: usize, end: usize) {
+    out.push(34u8)
+    var i = start
+    while i < end {
+        let b = text.byte_at(i)
+        if b == 92u8 {
+            out.push_str("\\\\")
+        } else if b == 34u8 {
+            out.push_str("\\\"")
+        } else if b == 10u8 {
+            out.push_str("\\n")
+        } else if b == 13u8 {
+            out.push_str("\\r")
+        } else if b == 9u8 {
+            out.push_str("\\t")
+        } else if b == 0u8 {
+            out.push_str("\\0")
+        } else {
+            out.push(b)
+        }
+        i += 1
+    }
+    out.push(34u8)
+}
+
+public func dump_parse_tree(text: String, p: Parser) -> String {
+    let items: [TreeItem] = []
+    let open_stack: [usize] = []
+    var tok_cursor: usize = 0
+    let total_toks = p.tokens.len()
+    let ev_len = p.events.len()
+    let visited = array_filled(false, ev_len)
+
+    var ei: usize = 0
+    while ei < ev_len {
+        let ev = p.events[ei]
+        if ev.tag == 4u8 || visited[ei] {
+            ei += 1
+            continue
+        }
+        if ev.tag == 0u8 {
+            // Collect forward_parent chain
+            let chain: [usize] = []
+            var cur = ei
+            while true {
+                visited[cur] = true
+                chain.push(cur)
+                let fp = p.events[cur].forward_parent
+                if fp == 0 {
+                    break
+                }
+                cur = cur + fp
+            }
+            // Before opening a non-root node, attach leading trivia to the current parent
+            if open_stack.len() > 0 {
+                while tok_cursor < total_toks && is_trivia(p.tokens[tok_cursor].kind) {
+                    let t = p.tokens[tok_cursor]
+                    items.push(TreeItem {
+                        is_node: false,
+                        kind: t.kind,
+                        start: t.start,
+                        end: t.end,
+                        depth: open_stack.len(),
+                        tok_idx: tok_cursor,
+                    })
+                    tok_cursor += 1
+                }
+            }
+            var ci = chain.len()
+            while ci > 0 {
+                ci -= 1
+                let node_ev = p.events[chain[ci]]
+                let start_off = if tok_cursor < total_toks {
+                    p.tokens[tok_cursor].start
+                } else if total_toks > 0 {
+                    p.tokens[total_toks - 1].end
+                } else {
+                    0
+                }
+                let item_idx = items.len()
+                items.push(TreeItem {
+                    is_node: true,
+                    kind: node_ev.kind,
+                    start: start_off,
+                    end: start_off,
+                    depth: open_stack.len(),
+                    tok_idx: 0,
+                })
+                open_stack.push(item_idx)
+            }
+        } else if ev.tag == 1u8 {
+            // If closing the root node, flush remaining trailing trivia inside root
+            if open_stack.len() == 1 {
+                while tok_cursor < total_toks {
+                    let t = p.tokens[tok_cursor]
+                    items.push(TreeItem {
+                        is_node: false,
+                        kind: t.kind,
+                        start: t.start,
+                        end: t.end,
+                        depth: open_stack.len(),
+                        tok_idx: tok_cursor,
+                    })
+                    tok_cursor += 1
+                }
+            }
+            if open_stack.len() > 0 {
+                let item_idx = open_stack[open_stack.len() - 1]
+                open_stack.pop()
+                let end_off = if tok_cursor > 0 {
+                    p.tokens[tok_cursor - 1].end
+                } else {
+                    0
+                }
+                let old = items[item_idx]
+                items[item_idx] = TreeItem {
+                    is_node: old.is_node,
+                    kind: old.kind,
+                    start: old.start,
+                    end: end_off,
+                    depth: old.depth,
+                    tok_idx: old.tok_idx,
+                }
+            }
+        } else if ev.tag == 2u8 {
+            // Emit any trivia before this token
+            while tok_cursor < ev.tok_idx {
+                let t = p.tokens[tok_cursor]
+                items.push(TreeItem {
+                    is_node: false,
+                    kind: t.kind,
+                    start: t.start,
+                    end: t.end,
+                    depth: open_stack.len(),
+                    tok_idx: tok_cursor,
+                })
+                tok_cursor += 1
+            }
+            let t = p.tokens[ev.tok_idx]
+            items.push(TreeItem {
+                is_node: false,
+                kind: t.kind,
+                start: t.start,
+                end: t.end,
+                depth: open_stack.len(),
+                tok_idx: ev.tok_idx,
+            })
+            tok_cursor = ev.tok_idx + 1
+        }
+        ei += 1
+    }
+
+    let out: [u8] = []
+    out.reserve(4096)
+    var i: usize = 0
+    while i < items.len() {
+        let it = items[i]
+        push_indent(out, it.depth)
+        out.push_str(it.kind)
+        out.push(64u8)
+        out.push_int(it.start as u64)
+        out.push_str("..")
+        out.push_int(it.end as u64)
+        if !it.is_node {
+            out.push(32u8)
+            push_escaped_str(out, text, it.start, it.end)
+        }
+        out.push(10u8)
+        i += 1
+    }
+    var err_i: usize = 0
+    while err_i < p.errors.len() {
+        let e = p.errors[err_i]
+        out.push_str("error Offset(")
+        out.push_int(e.offset as u64)
+        out.push_str("): ")
+        out.push_str(e.msg)
+        out.push(10u8)
+        err_i += 1
+    }
+    if let s = string_take_utf8(out) {
+        return s
+    }
+    ""
+}

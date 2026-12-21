@@ -3,6 +3,7 @@ import std.sys.terminate.{exit, write_stderr}
 import std.fs.fs.{fs_read, fs_size, fs_close, FS_READ}
 import root.lexer.{tokenize}
 import root.token.{Token}
+import root.parser.{parse_source_file, dump_parse_tree}
 
 extern "C" {
     func codira_fs_open(path_addr: usize, path_len: usize, flags: u32) -> i64;
@@ -106,11 +107,17 @@ func flush_buf(out: [u8]) {
 }
 
 public func main() {
-    if argc() != 2 {
-        write_stderr("usage: codira-lex <file.code>\n")
+    var parse_mode = false
+    var path: String = ""
+    if argc() == 2 {
+        path = argv(1)!
+    } else if argc() == 3 && argv(1)! == "--parse" {
+        parse_mode = true
+        path = argv(2)!
+    } else {
+        write_stderr("usage: codira-lex [--parse] <file.code>\n")
         exit(2)
     }
-    let path = argv(1)!
     let bytes = read_file_bytes(path)
     if bytes == nil {
         stderr_string(f"error reading {path}\n")
@@ -123,6 +130,11 @@ public func main() {
     }
     let text = text_opt!
     let tokens = tokenize(text)
+    if parse_mode {
+        let p = parse_source_file(tokens)
+        print(dump_parse_tree(text, p))
+        return
+    }
     let out: [u8] = []
     out.reserve(8192)
     var i: usize = 0

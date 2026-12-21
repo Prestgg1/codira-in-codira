@@ -22,11 +22,14 @@ fn write_escaped<W: Write>(out: &mut W, s: &str) -> io::Result<()> {
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    if args.len() != 2 {
-        eprintln!("usage: ref-lex <file.code>");
+    let (parse_mode, path) = if args.len() == 2 {
+        (false, &args[1])
+    } else if args.len() == 3 && args[1] == "--parse" {
+        (true, &args[2])
+    } else {
+        eprintln!("usage: ref-lex [--parse] <file.code>");
         process::exit(2);
-    }
-    let path = &args[1];
+    };
     let text = match fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) => {
@@ -34,6 +37,12 @@ fn main() {
             process::exit(1);
         }
     };
+
+    if parse_mode {
+        let parse = codira_syntax::SourceFile::parse(&text);
+        print!("{}", parse.debug_dump());
+        return;
+    }
 
     let tokens = codira_syntax::tokenize(&text);
     let stdout = io::stdout();
