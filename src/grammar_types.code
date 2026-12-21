@@ -6,7 +6,7 @@ import root.grammar_paths.{is_path_start, parse_type_path}
 
 public func is_type_first(p: Parser) -> bool {
     let k = p_current(p)
-    k == "NEVER_KW" || k == "L_BRACK" || k == "L_PAREN"
+    k == "NEVER_KW" || k == "L_BRACKET" || k == "L_PAREN"
         || k == "AMP" || k == "FUNC_KW" || is_path_start(p)
 }
 
@@ -27,20 +27,20 @@ public func parse_ret_type(p: Parser) {
 public func parse_generic_arg_list(p: Parser) {
     let m = p_start(p)
     p_bump(p)
-    while !p_at(p, "R_BRACK") && !p_at_eof(p) {
+    while !p_at(p, "R_BRACKET") && !p_at_eof(p) {
         parse_type(p)
-        if !p_at(p, "R_BRACK") && !p_eat(p, "COMMA") {
+        if !p_at(p, "R_BRACKET") && !p_eat(p, "COMMA") {
             break
         }
     }
-    let _ = p_expect(p, "R_BRACK")
+    let _ = p_expect(p, "R_BRACKET")
     let _ = p_complete(p, m, "GENERIC_ARG_LIST")
 }
 
 func parse_path_type(p: Parser) -> usize {
     let m = p_start(p)
     parse_type_path(p)
-    if p_at(p, "L_BRACK") {
+    if p_at(p, "L_BRACKET") {
         parse_generic_arg_list(p)
     }
     p_complete(p, m, "PATH_TYPE")
@@ -50,7 +50,7 @@ func parse_array_type(p: Parser) -> usize {
     let m = p_start(p)
     p_bump(p)
     parse_type(p)
-    let _ = p_expect(p, "R_BRACK")
+    let _ = p_expect(p, "R_BRACKET")
     p_complete(p, m, "ARRAY_TYPE")
 }
 
@@ -107,7 +107,7 @@ func parse_function_type(p: Parser) -> usize {
 public func parse_type(p: Parser) {
     let k = p_current(p)
     var inner: usize = 0
-    if k == "L_BRACK" {
+    if k == "L_BRACKET" {
         inner = parse_array_type(p)
     } else if k == "L_PAREN" {
         inner = parse_paren_or_tuple_type(p)

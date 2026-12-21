@@ -17,8 +17,9 @@ func parse_opt_attributes(p: Parser) {
     while p_at(p, "AT") {
         let am = p_start(p)
         p_bump(p)
-        parse_name_ref(p)
+        parse_type_path(p)
         if p_at(p, "L_PAREN") {
+            let arg_m = p_start(p)
             p_bump(p)
             while !p_at(p, "R_PAREN") && !p_at_eof(p) {
                 parse_expr(p)
@@ -27,6 +28,7 @@ func parse_opt_attributes(p: Parser) {
                 }
             }
             let _ = p_expect(p, "R_PAREN")
+            let _ = p_complete(p, arg_m, "ARG_LIST")
         }
         let _ = p_complete(p, am, "ATTRIBUTE")
     }
@@ -34,23 +36,23 @@ func parse_opt_attributes(p: Parser) {
 }
 
 func parse_opt_generic_param_list(p: Parser) {
-    if !p_at(p, "L_BRACK") {
+    if !p_at(p, "L_BRACKET") {
         return
     }
     let m = p_start(p)
     p_bump(p)
-    while !p_at(p, "R_BRACK") && !p_at_eof(p) {
+    while !p_at(p, "R_BRACKET") && !p_at_eof(p) {
         let pm = p_start(p)
         parse_name(p)
         if p_eat(p, "COLON") {
             parse_type(p)
         }
         let _ = p_complete(p, pm, "GENERIC_PARAM")
-        if !p_at(p, "R_BRACK") && !p_eat(p, "COMMA") {
+        if !p_at(p, "R_BRACKET") && !p_eat(p, "COMMA") {
             break
         }
     }
-    let _ = p_expect(p, "R_BRACK")
+    let _ = p_expect(p, "R_BRACKET")
     let _ = p_complete(p, m, "GENERIC_PARAM_LIST")
 }
 
@@ -262,6 +264,25 @@ func parse_struct_def(p: Parser, m: usize) {
         }
         let _ = p_expect(p, "R_CURLY")
         let _ = p_complete(p, lm, "RECORD_FIELD_DEF_LIST")
+    } else if p_at(p, "L_PAREN") {
+        let tm = p_start(p)
+        p_bump(p)
+        while !p_at(p, "R_PAREN") && !p_at_eof(p) {
+            let fb = p.pos
+            let fm = p_start(p)
+            let _ = parse_opt_visibility(p)
+            parse_type(p)
+            let _ = p_complete(p, fm, "TUPLE_FIELD_DEF")
+            if !p_at(p, "R_PAREN") && !p_eat(p, "COMMA") {
+                break
+            }
+            if p.pos == fb {
+                p_error_and_bump(p, "unexpected token")
+            }
+        }
+        let _ = p_expect(p, "R_PAREN")
+        let _ = p_eat(p, "SEMI")
+        let _ = p_complete(p, tm, "TUPLE_FIELD_DEF_LIST")
     } else {
         let _ = p_eat(p, "SEMI")
     }
@@ -371,6 +392,9 @@ func parse_item(p: Parser) {
     } else if k == "FUNC_KW" {
         parse_func_def(p, m)
     } else if k == "STRUCT_KW" || k == "CLASS_KW" {
+        parse_struct_def(p, m)
+    } else if p_at_contextual_kw(p, "data") && (p_nth(p, 1) == "STRUCT_KW" || p_nth(p, 1) == "CLASS_KW") {
+        p_bump(p)
         parse_struct_def(p, m)
     } else if k == "ENUM_KW" {
         parse_enum_def(p, m)

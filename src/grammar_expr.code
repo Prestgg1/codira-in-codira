@@ -82,13 +82,13 @@ func parse_arg_list(p: Parser) {
 func parse_array_expr(p: Parser) -> usize {
     let m = p_start(p)
     p_bump(p)
-    while !p_at(p, "R_BRACK") && !p_at_eof(p) {
+    while !p_at(p, "R_BRACKET") && !p_at_eof(p) {
         parse_expr(p)
-        if !p_at(p, "R_BRACK") && !p_eat(p, "COMMA") {
+        if !p_at(p, "R_BRACKET") && !p_eat(p, "COMMA") {
             break
         }
     }
-    let _ = p_expect(p, "R_BRACK")
+    let _ = p_expect(p, "R_BRACKET")
     p_complete(p, m, "ARRAY_EXPR")
 }
 
@@ -194,7 +194,7 @@ func parse_return_expr(p: Parser) -> usize {
     let m = p_start(p)
     p_bump(p)
     if !p_at(p, "R_CURLY") && !p_at(p, "SEMI") && !p_at(p, "COMMA")
-        && !p_at(p, "R_PAREN") && !p_at(p, "R_BRACK") && !p_at_eof(p)
+        && !p_at(p, "R_PAREN") && !p_at(p, "R_BRACKET") && !p_at_eof(p)
         && !p_has_newline_before(p) {
         parse_expr(p)
     }
@@ -283,11 +283,53 @@ func parse_atom_expr(p: Parser, allow_struct: bool) -> usize {
     if k == "CONTINUE_KW" {
         return parse_continue_expr(p)
     }
-    if k == "L_BRACK" {
+    if k == "L_BRACKET" {
         return parse_array_expr(p)
     }
     if k == "L_PAREN" {
         return parse_paren_or_tuple_expr(p)
+    }
+    if k == "PIPE" {
+        let m = p_start(p)
+        let pm = p_start(p)
+        p_bump(p)
+        while !p_at(p, "PIPE") && !p_at_eof(p) {
+            let before = p.pos
+            let param_m = p_start(p)
+            parse_pattern(p)
+            if p_at(p, "COLON") {
+                parse_ascription(p)
+            }
+            let _ = p_complete(p, param_m, "PARAM")
+            if !p_at(p, "PIPE") && !p_eat(p, "COMMA") {
+                break
+            }
+            if p.pos == before {
+                p_bump(p)
+            }
+        }
+        let _ = p_expect(p, "PIPE")
+        let _ = p_complete(p, pm, "PARAM_LIST")
+        parse_expr(p)
+        return p_complete(p, m, "CLOSURE_EXPR")
+    }
+    if k == "COMPTIME_KW" {
+        let m = p_start(p)
+        p_bump(p)
+        let _ = parse_block_expr(p)
+        return p_complete(p, m, "COMPTIME_EXPR")
+    }
+    if k == "SCOPE_KW" {
+        let m = p_start(p)
+        p_bump(p)
+        let _ = parse_block_expr(p)
+        return p_complete(p, m, "SCOPE_EXPR")
+    }
+    if k == "SPAWN_KW" {
+        let m = p_start(p)
+        p_bump(p)
+        parse_expr(p)
+        return p_complete(p, m, "SPAWN_EXPR")
     }
     if is_path_start(p) {
         if allow_struct && p_nth(p, 1) == "L_CURLY" {
@@ -334,11 +376,11 @@ func parse_postfix_expr(p: Parser, lhs_in: usize) -> usize {
             let m = p_precede(p, lhs)
             parse_arg_list(p)
             lhs = p_complete(p, m, "CALL_EXPR")
-        } else if k == "L_BRACK" && !p_has_newline_before(p) {
+        } else if k == "L_BRACKET" && !p_has_newline_before(p) {
             let m = p_precede(p, lhs)
             p_bump(p)
             parse_expr(p)
-            let _ = p_expect(p, "R_BRACK")
+            let _ = p_expect(p, "R_BRACKET")
             lhs = p_complete(p, m, "INDEX_EXPR")
         } else if k == "DOT" {
             let m = p_precede(p, lhs)
